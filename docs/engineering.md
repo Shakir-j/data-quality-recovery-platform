@@ -17,11 +17,49 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-Milestones 1 and 2 are complete and approved. Milestones 3–12 are planned. A local 100,000-record run remains a measurement target.
+Milestones 1 and 2 are approved. Milestone 3 is implemented and awaiting independent review. Milestones 4–12 are planned. A local 100,000-record run remains a measurement target.
 
 ### Version-control checkpoints
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
+
+## Milestone 3 · Local CSV ingestion and recovery
+
+The first public checkpoint is [bc68518](https://github.com/Shakir-j/data-quality-recovery-platform/commit/bc68518781c4b1495ed2740ec416cedd9296cf01). The CSV implementation is local pending separate publication approval. See the [workflow, API and reproduction commands](../README.md).
+
+### Decisions and trade-offs
+
+- Read raw CSV over the existing same-origin proxy. Bound both the advertised length and received body. Allow two uploads at a time with a 30-second body timeout. The preflight checks the entire bounded file so the preview has an exact denominator. It returns just the first eight logical records. The worker parses the original again to keep recovery deterministic. This trades some CPU for simple replay. The 4 MiB source and bounded export can reside in memory. This is unsuitable for unlimited streams.
+- Revision `0002_csv` adds `imports`, `input_chunks`, `idempotency_keys`, `jobs` and `record_versions`. The database prevents updates and deletes of the source and draft metadata. Original chunks are at most 256 KiB. Retention needs a deliberate privileged cleanup design in a later migration.
+- Serialize draft creation per workspace. Atomically save the original, frozen dialect, processor version, SHA-256 fingerprints and upload receipt. Same key and request resolve to the same import. Check the receipt before applying quota limits. Start is a second intentional transaction. The single job row is the confirmation, avoiding a second status flag that could disagree. History sorts by creation time then UUID descending.
+- Claim a queued or abandoned job with a short row lock. Check the source and configuration digests, then replay logical CSV records to the durable checkpoint. A quoted newline stays inside its record. Polars measures field counts and empty strings in groups of 250 without numeric type inference. Each outcome is keyed by import, one-based ordinal and initial revision. Composite foreign keys bind rows to a workspace.
+- Lock workspace before job when publishing. Require active ownership, current attempt, current checkpoint and a live lease. Insert outcomes, update both counters and advance the checkpoint in one transaction. A lost acknowledgement can lead to recomputation. Only one attempt can commit the group. Lease expiry is 15 seconds with up to five claims. Completion requires all records accounted for. Failed and incomplete exports are blocked.
+- The API reports field-count mismatches separately. It preserves empty values, leading zeros, repeated rows and raw formula-like text. Export quotes all cells and prefixes risky cells, including headers, with an apostrophe. Spreadsheet import settings can still change interpretation. This release performs no business validation or ML.
+- The current deployment needs a persistent PostgreSQL database and a running worker. A sleeping host can delay queued work. No hosting provider or remote runtime was tested.
+
+### Review findings and fixes
+
+- Python's strict CSV reader still permits stray quotes in unquoted fields. A bounded check now enforces field quoting and rejects ambiguous records. Invalid inputs remain separate test cases, outside the demonstration file.
+- The original launcher stopped all servers when any child exited. The worker now has a separate restart budget, leaving the dashboard available during recovery. Slow request bodies can no longer occupy upload slots indefinitely.
+- The first full rerun had one flaky history test. PostgreSQL now() is constant inside the outer test transaction. Two uploads tied on creation time and the test assumed insertion order. The revised test checks both pages using the explicit descending UUID tie-breaker.
+- A database constraint injected in an isolated schema forced a checkpoint update failure. The preceding record inserts rolled back. A second failure at receipt creation rolled back both metadata and input bytes. Revoking access before publication also blocked the write.
+
+### Verification
+
+- Final run passed 41 Pytest cases and 13 Vitest cases, strict TypeScript, production build, Python lock and dependency checks, npm dependency tree, all 17 frontend input comparisons and Alembic drift checking. Integration schemas rolled back with zero remaining. Repeated startup succeeded against PostgreSQL 18.7.
+- Browser verification covered file selection, eight preview rows, queued and completed states, 100 processed rows, zero field-count mismatches, the download event, pagination to 000021, reload and history. Inspected mobile upload, history and results at 390 × 844. No browser warnings or errors appeared during the check. Component tests cover invalid drops, retry, incomplete states and error feedback.
+- Through the running Vite proxy, two concurrent uploads with one key returned 201 and 200. Concurrent start requests produced a single job on attempt one. The parsed export matched the header and all 100 source rows. The live database interruption regression also passed.
+- One transactional test replayed 603 records with multiline fields and rejected a stale writer. The separate workload check stopped a dedicated child with exit code 72 after a real commit at 250 of 1,000. Export was blocked until completion. After lease expiry, attempt two matched every ordinal, field, empty count and structural outcome of the reference plus all 43,341 CSV export bytes.
+
+### Measured local workloads
+
+| Logical records | Bytes | Upload + queue | Worker | Process CPU time | Processed | Wrong width |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 3,699 | 0.047 s | 0.071 s | 0.078 s | 95 | 5 |
+| 1,000 | 37,905 | 0.044 s | 0.153 s | 0.125 s | 956 | 44 |
+| 10,000 | 388,547 | 0.067 s | 1.250 s | 1.047 s | 9,565 | 435 |
+
+These single runs use a local test client, real PostgreSQL and deliberately short records every 23 rows. They exclude network, browser and polling latency. The sampled benchmark Python process tree peaked at 257 MiB. Database size grew from 9,934,527 bytes after migration to 12,850,879 bytes after the benchmark. The later running snapshot showed about 3.79 GiB of free RAM, 163.5 GiB free on C, 29% system CPU, 34 MiB for PostgreSQL at 0.12% CPU, 90 MiB for the worker, 96 MiB for FastAPI and 105 MiB for Vite. These are observations on local synthetic data, not capacity guarantees.
 
 ## 2026-12-17 · Milestone 2 connected application
 

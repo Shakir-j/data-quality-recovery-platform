@@ -5,24 +5,28 @@ export class ConnectionError extends Error {
   constructor(public problem: Problem) { super(problem) }
 }
 
-async function request(path: string, method = 'GET'): Promise<Response> {
+export async function request(path: string, method = 'GET', upload?: { file: File; key: string }): Promise<Response> {
   const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), 8000)
+  const timer = window.setTimeout(() => controller.abort(), upload ? 30000 : 10000)
   try {
     const response = await fetch('/api/v1' + path, {
       method,
       credentials: 'same-origin',
-      headers: { 'X-DQP-Request': '1' },
+      headers: { 'X-DQP-Request': '1', ...(upload ? { 'Content-Type': 'text/csv', 'Idempotency-Key': upload.key } : {}) },
+      body: upload?.file,
       signal: controller.signal,
       cache: 'no-store',
     })
     if (response.status === 401) throw new ConnectionError('expired')
     if (response.status === 503) throw new ConnectionError('storage')
     if ([502, 504].includes(response.status)) throw new ConnectionError('offline')
-    if (!response.ok) throw new ConnectionError('unexpected')
+    if (!response.ok) {
+      const data = await response.json().catch(() => null)
+      throw new ApiError(data?.error?.message || 'The request failed. Try again.')
+    }
     return response
   } catch (error) {
-    if (error instanceof ConnectionError) throw error
+    if (error instanceof ConnectionError || error instanceof ApiError) throw error
     throw new ConnectionError('offline')
   } finally {
     window.clearTimeout(timer)
@@ -49,3 +53,20 @@ export async function connect(resume: boolean): Promise<Workspace> {
 export async function revoke() {
   await request('/session', 'DELETE')
 }
+
+export class ApiError extends Error {}
+
+export function problemText(error: unknown) {
+  if (error instanceof ApiError) return error.message
+  if (error instanceof ConnectionError && error.problem === 'expired') return 'Session expired. Reload to open a new workspace.'
+  return 'Connection lost. Check the local services and try again.'
+}
+
+export type ImportItem = {
+  id: string; filename: string; created_at: string; byte_count: number; total: number
+  status: 'preview' | 'queued' | 'running' | 'interrupted' | 'completed' | 'failed'
+  checkpoint: number; processed: number; rejected: number; attempt: number; error: string | null
+}
+export type ImportDetail = ImportItem & { columns: string[]; preview: string[][]; fingerprint: string }
+export type ResultRow = { ordinal: number; fields: string[]; outcome: string; empty_cells: number }
+export type Page<T> = { items: T[]; total: number }

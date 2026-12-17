@@ -1,0 +1,102 @@
+order_id,order_date,city,customer,product,quantity,unit_price,notes
+000001,2026-11-01,Hyderabad,Customer 001,Desk lamp,2,85.00,Standard delivery
+000002,2026-11-02,Delhi,Customer 002,USB-C cable,3,89.25,"Leave at reception
+Call on arrival"
+000003,2026-11-03,Kochi,Customer 003,Café mug,4,93.50,
+000004,2026-11-04,Bengaluru,Customer 004,"12"" ruler",5,97.75,"Marked ""fragile"""
+000005,2026-11-05,Pune,Customer 005,Pen set,6,102.00,Standard delivery
+000006,2026-11-06,Hyderabad,Customer 006,"Notebook, A5",7,106.25,
+000007,2026-11-07,Delhi,Customer 007,Desk lamp,1,110.50,"Gift wrap, please"
+000008,2026-11-08,Kochi,Customer 008,USB-C cable,2,114.75,Standard delivery
+000009,2026-11-09,Bengaluru,Customer 009,Café mug,3,80.75,
+000010,2026-11-10,Pune,Customer 010,"12"" ruler",4,85.00,Standard delivery
+000011,2026-11-11,Hyderabad,Customer 011,Pen set,5,89.25,Standard delivery
+000012,2026-11-12,Delhi,Customer 012,"Notebook, A5",6,93.50,
+000013,2026-11-13,Kochi,Customer 013,Desk lamp,,97.75,Standard delivery
+000014,2026-11-14,Bengaluru,Customer 014,USB-C cable,1,102.00,"Gift wrap, please"
+000015,2026-11-15,Pune,Customer 015,Café mug,2,106.25,
+000016,2026-11-16,Hyderabad,Customer 016,"12"" ruler",3,110.50,Standard delivery
+000017,2026-11-17,Delhi,Customer 017,Pen set,4,114.75,Standard delivery
+000018,2026-11-18,Kochi,Customer 018,"Notebook, A5",5,80.75,
+000019,2026-11-19,Bengaluru,Customer 019,Desk lamp,6,85.00,Standard delivery
+000020,2026-11-20,Pune,Customer 020,USB-C cable,7,89.25,Standard delivery
+000021,2026-11-21,Hyderabad,Customer 021,Café mug,1,93.50,"Gift wrap, please"
+000022,2026-11-22,Delhi,Customer 022,"12"" ruler",2,97.75,Standard delivery
+000023,2026-11-23,Kochi,Customer 023,Pen set,3,102.00,Standard delivery
+000024,2026-11-24,Bengaluru,Customer 024,"Notebook, A5",4,106.25,
+000025,2026-11-25,Pune,Customer 025,Desk lamp,5,110.50,Standard delivery
+000026,2026-11-26,Hyderabad,Customer 026,USB-C cable,,114.75,Standard delivery
+000027,2026-11-27,Delhi,Customer 027,Café mug,7,80.75,
+000028,2026-11-28,Kochi,Customer 028,"12"" ruler",1,85.00,"Gift wrap, please"
+000029,2026-11-29,Bengaluru,Customer 029,Pen set,2,89.25,Standard delivery
+000030,2026-11-30,Pune,Customer 030,"Notebook, A5",3,93.50,
+000031,2026-11-01,Hyderabad,Customer 031,Desk lamp,4,97.75,Standard delivery
+000032,2026-11-02,Delhi,Customer 032,USB-C cable,5,102.00,Standard delivery
+000033,2026-11-03,Kochi,Customer 033,Café mug,6,106.25,
+000034,2026-11-04,Bengaluru,Customer 034,"12"" ruler",7,110.50,Standard delivery
+000035,2026-11-05,Pune,Customer 035,Pen set,1,114.75,"Gift wrap, please"
+000036,2026-11-06,Hyderabad,Customer 036,"Notebook, A5",2,80.75,
+000037,2026-11-07,Delhi,Customer 037,Desk lamp,3,85.00,Standard delivery
+000038,2026-11-08,Kochi,Customer 038,USB-C cable,4,89.25,Standard delivery
+000039,2026-11-09,Bengaluru,Customer 039,Café mug,,93.50,
+000040,2026-11-10,Pune,Customer 040,"12"" ruler",6,97.75,Standard delivery
+000041,2026-11-11,Hyderabad,Customer 041,Pen set,7,102.00,Standard delivery
+000042,2026-11-12,Delhi,Customer 042,"Notebook, A5",1,106.25,"Gift wrap, please"
+000043,2026-11-13,Kochi,Customer 043,Desk lamp,2,110.50,Standard delivery
+000044,2026-11-14,Bengaluru,Customer 044,USB-C cable,3,114.75,Standard delivery
+000045,2026-11-15,Pune,Customer 045,Café mug,4,80.75,
+000046,2026-11-16,Hyderabad,Customer 046,"12"" ruler",5,85.00,Standard delivery
+000047,2026-11-17,Delhi,Customer 047,Pen set,6,89.25,Standard delivery
+000048,2026-11-18,Kochi,Customer 048,"Notebook, A5",7,93.50,
+000049,2026-11-19,Bengaluru,Customer 049,Desk lamp,1,97.75,"Gift wrap, please"
+000050,2026-11-20,Pune,Customer 050,USB-C cable,2,102.00,Standard delivery
+000051,2026-11-21,Hyderabad,Customer 051,Café mug,3,106.25,
+000052,2026-11-22,Delhi,Customer 052,"12"" ruler",,110.50,Standard delivery
+000053,2026-11-23,Kochi,Customer 053,Pen set,5,114.75,Standard delivery
+000054,2026-11-24,Bengaluru,Customer 054,"Notebook, A5",6,80.75,
+000055,2026-11-25,Pune,Customer 055,Desk lamp,7,85.00,Standard delivery
+000056,2026-11-26,Hyderabad,Customer 056,USB-C cable,1,89.25,"Gift wrap, please"
+000057,2026-11-27,Delhi,Customer 057,Café mug,2,93.50,
+000058,2026-11-28,Kochi,Customer 058,"12"" ruler",3,97.75,Standard delivery
+000059,2026-11-29,Bengaluru,Customer 059,Pen set,4,102.00,Standard delivery
+000060,2026-11-30,Pune,Customer 060,"Notebook, A5",5,106.25,
+000061,2026-11-01,Hyderabad,Customer 061,Desk lamp,6,110.50,Standard delivery
+000062,2026-11-02,Delhi,Customer 062,USB-C cable,7,114.75,Standard delivery
+000063,2026-11-03,Kochi,Customer 063,Café mug,1,80.75,"Gift wrap, please"
+000064,2026-11-04,Bengaluru,Customer 064,"12"" ruler",2,85.00,Standard delivery
+000065,2026-11-05,Pune,Customer 065,Pen set,,89.25,Standard delivery
+000066,2026-11-06,Hyderabad,Customer 066,"Notebook, A5",4,93.50,
+000067,2026-11-07,Delhi,Customer 067,Desk lamp,5,97.75,Standard delivery
+000068,2026-11-08,Kochi,Customer 068,USB-C cable,6,102.00,Standard delivery
+000069,2026-11-09,Bengaluru,Customer 069,Café mug,7,106.25,
+000070,2026-11-10,Pune,Customer 070,"12"" ruler",1,110.50,"Gift wrap, please"
+000071,2026-11-11,Hyderabad,Customer 071,Pen set,2,114.75,Standard delivery
+000072,2026-11-12,Delhi,Customer 072,"Notebook, A5",3,80.75,
+000073,2026-11-13,Kochi,Customer 073,Desk lamp,4,85.00,Standard delivery
+000074,2026-11-14,Bengaluru,Customer 074,USB-C cable,5,89.25,Standard delivery
+000075,2026-11-15,Pune,Customer 075,Café mug,6,93.50,
+000076,2026-11-16,Hyderabad,Customer 076,"12"" ruler",7,97.75,Standard delivery
+000077,2026-11-17,Delhi,Customer 077,Pen set,1,102.00,"Gift wrap, please"
+000078,2026-11-18,Kochi,Customer 078,"Notebook, A5",,106.25,
+000079,2026-11-19,Bengaluru,Customer 079,Desk lamp,3,110.50,Standard delivery
+000080,2026-11-20,Pune,Customer 080,USB-C cable,4,114.75,Standard delivery
+000081,2026-11-21,Hyderabad,Customer 081,Café mug,5,80.75,
+000082,2026-11-22,Delhi,Customer 082,"12"" ruler",6,85.00,Standard delivery
+000083,2026-11-23,Kochi,Customer 083,Pen set,7,89.25,Standard delivery
+000084,2026-11-24,Bengaluru,Customer 084,"Notebook, A5",1,93.50,"Gift wrap, please"
+000085,2026-11-25,Pune,Customer 085,Desk lamp,2,97.75,Standard delivery
+000086,2026-11-26,Hyderabad,Customer 086,USB-C cable,3,102.00,Standard delivery
+000087,2026-11-27,Delhi,Customer 087,Café mug,4,106.25,
+000088,2026-11-28,Kochi,Customer 088,"12"" ruler",5,110.50,Standard delivery
+000089,2026-11-29,Bengaluru,Customer 089,Pen set,6,114.75,Standard delivery
+000090,2026-11-30,Pune,Customer 090,"Notebook, A5",7,80.75,
+000091,2026-11-01,Hyderabad,Customer 091,Desk lamp,,85.00,"Gift wrap, please"
+000092,2026-11-02,Delhi,Customer 092,USB-C cable,2,89.25,Standard delivery
+000093,2026-11-03,Kochi,Customer 093,Café mug,3,93.50,
+000094,2026-11-04,Bengaluru,Customer 094,"12"" ruler",4,97.75,Standard delivery
+000095,2026-11-05,Pune,Customer 095,Pen set,5,102.00,Standard delivery
+000096,2026-11-06,Hyderabad,Customer 096,"Notebook, A5",6,106.25,
+000097,2026-11-07,Delhi,Customer 097,Desk lamp,7,110.50,Standard delivery
+000098,2026-11-08,Kochi,Customer 098,USB-C cable,1,114.75,"Gift wrap, please"
+000099,2026-11-09,Bengaluru,Customer 099,Café mug,2,80.75,
+000100,2026-11-10,Pune,Customer 100,"12"" ruler",3,85.00,Standard delivery

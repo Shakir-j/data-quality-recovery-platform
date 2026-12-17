@@ -1,6 +1,6 @@
 # Approved product and engineering decisions
 
-Milestones 1 and 2 provide the local development environment, dashboard, API health checks and PostgreSQL-backed workspace sessions. See [the engineering log](engineering.md) for verification results. The following sections describe the intended product and its design requirements, including work planned for future milestones.
+The local application provides session-isolated CSV drafts, durable processing jobs, checkpoint recovery, structural outcomes and CSV export alongside the dashboard and health checks. See [the engineering log](engineering.md) for verification results. The following sections describe the intended product and its design requirements, including work planned for future milestones.
 
 ## Planned scope
 
@@ -15,9 +15,13 @@ Defer upload resumption, fuzzy matching, continuous streaming, full rollback, ad
 - One Python codebase shared by FastAPI/Uvicorn and a separately running worker. Start with one active worker. PostgreSQL 18 stores bounded original bytes, jobs and business state. Compose provides local isolation. Avoid dependence on continuous cloud execution or temporary local cloud files.
 - React, TypeScript, Vite, Tailwind and Recharts support history, new import, details, recovery and results. Use server pagination, revision-bound exports and bounded polling. Enforce ownership on the server for every access. Isolate temporary visitors and scope API credentials to each workspace.
 - Pydantic validates requests. Detect duplicate JSON keys before ordinary mapping conversion. Preserve original bytes, exact decimal representations and identifiers. Use the Python CSV parser for quoted logical records and Polars for bounded column processing. Reject ambiguity that destroys record boundaries.
-- Planned relations are workspaces, imports, input_chunks, idempotency_keys, jobs, job_attempts, record_versions, findings, corrections, analysis_runs and processing_events. Use SQLAlchemy with Psycopg 3 and incremental reviewed Alembic migrations. Milestone 2 creates only `workspaces` and Alembic's revision tracker.
+- Planned relations are workspaces, imports, input_chunks, idempotency_keys, jobs, job_attempts, record_versions, findings, corrections, analysis_runs and processing_events. Use SQLAlchemy with Psycopg 3 and incremental reviewed Alembic migrations. Milestone 3 adds imports, input_chunks, idempotency_keys, jobs and record_versions to the existing workspaces and Alembic tracker. Attempt numbering lives on the job until the later recovery milestone.
 
-## Correctness rules
+## Current CSV implementation
+
+An upload is a durable draft. The draft, immutable bytes and upload receipt share a transaction. Confirmation creates the single job. Its existence defines submission, so there is no independent submitted flag that can disagree with the queue. A preview has no job. One worker normally claims one import at a time. PostgreSQL keeps the current attempt, progress and counts on the job. The API derives interruption from an expired lease. Each committed group stores original field strings and one structural outcome per ordinal. Validation and correction revisions remain future work.
+
+## Correctness rules for the full design
 
 1. Persist the complete immutable submission before acknowledgement. Verify its fingerprint and frozen configuration on recovery. Use the configuration digest for optimistic configuration updates and retain processor compatibility separately.
 2. A source identity is the import plus logical ordinal. Keep it stable across retries and sparse correction versions. Business identity is configurable. Compare canonical values after fingerprint lookup. Detect duplicates across groups within one import. Separate intentional reimports by new submission keys.

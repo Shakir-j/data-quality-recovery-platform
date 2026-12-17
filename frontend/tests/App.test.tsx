@@ -10,7 +10,8 @@ const workspace = {
 const ready = () => Response.json({ status: 'ready' })
 function transport() {
   const fetch = vi.fn<typeof window.fetch>()
-  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('fetch', (path: string, init: RequestInit) => path.includes('/imports?')
+    ? Promise.resolve(Response.json({ items: [], total: 0 })) : fetch(path, init))
   return fetch
 }
 afterEach(() => {

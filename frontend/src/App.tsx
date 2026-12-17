@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { connect, ConnectionError, revoke, type Problem, type Workspace } from './api'
 import { Icon, type SymbolName } from './Icon'
+import { History, ImportView, NewImport } from './Imports'
 
 const areas = [
   ['dashboard', 'Dashboard', 'dashboard'],
@@ -18,7 +19,7 @@ const messages: Record<Problem, string> = {
   unexpected: 'We could not verify this workspace. Please try again.',
 }
 
-function Navigation({ close }: { close: () => void }) {
+function Navigation({ close, active }: { close: () => void; active: string }) {
   return <>
     <div className="brand"><img src="/mark.svg" width="37" height="37" alt="" />
       <div>Data Quality<span>Recovery Platform</span></div>
@@ -26,8 +27,8 @@ function Navigation({ close }: { close: () => void }) {
     </div>
     <nav aria-label="Workspace">
       <p className="section-label">Workspace</p>
-      {areas.map(([slug, label, icon]) => slug === 'dashboard' ?
-        <a key={slug} href="#/dashboard" onClick={close} aria-current="page"><Icon name={icon} />{label}</a> :
+      {areas.map(([slug, label, icon]) => slug === 'dashboard' || slug === 'new' || (slug === 'details' && active === 'details') ?
+        <a key={slug} href={slug === 'details' ? location.hash : '#/' + slug} onClick={close} aria-current={active === slug ? 'page' : undefined}><Icon name={icon} />{label}</a> :
         <button key={slug} type="button" disabled title="Not available yet">
           <Icon name={icon} />{label}<Icon name="lock" size={14} />
         </button>)}
@@ -101,6 +102,11 @@ function WorkspaceInfo({ session, end }: { session: Workspace; end: () => void }
 }
 
 export function App() {
+  const [route, setRoute] = useState(location.hash)
+  const [revision, setRevision] = useState(0)
+  const detailId = /^#\/imports\/([\da-f-]{36})$/.exec(route)?.[1]
+  const active = detailId ? 'details' : route === '#/new' ? 'new' : 'dashboard'
+  const title = areas.find(([name]) => active === name)?.[1]
   const [workspace, setWorkspace] = useState<Workspace>()
   const [problem, setProblem] = useState<Problem>()
   const [busy, setBusy] = useState(true)
@@ -118,9 +124,11 @@ export function App() {
         await revoke()
         setWorkspace(undefined)
         setEnded(true)
+        location.hash = '/dashboard'
       } else {
         const next = await connect(action === 'refresh')
         setWorkspace(next)
+        if (!quiet) setRevision(n => n + 1)
         setEnded(false)
       }
       setProblem(undefined)
@@ -137,13 +145,18 @@ export function App() {
   useEffect(() => {
     void update('start')
     const navigate = () => {
-      // Only the dashboard is enabled until the import workflow exists.
-      if (location.hash && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard')
+      setRoute(location.hash)
+      window.scrollTo(0, 0)
+      document.getElementById('main')?.focus({ preventScroll: true })
     }
     navigate()
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
   }, [])
+
+  useEffect(() => {
+    document.title = title + ' · Data Quality and Recovery Platform'
+  }, [title])
 
   useEffect(() => {
     if (!workspace || ended || problem === 'expired') return
@@ -164,10 +177,10 @@ export function App() {
 
   return <div className={collapsed ? 'shell collapsed' : 'shell'}>
     <a className="skip" href="#main" onClick={e => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
-    <aside id="sidebar"><Navigation close={() => {}} /></aside>
+    <aside id="sidebar"><Navigation active={active} close={() => {}} /></aside>
     <dialog className="drawer" ref={drawer} aria-label="Navigation"
       onClick={e => { if (e.target === drawer.current) drawer.current.close() }}>
-      <div><Navigation close={() => drawer.current?.close()} /></div>
+      <div><Navigation active={active} close={() => drawer.current?.close()} /></div>
     </dialog>
     <div className="page">
       <header className="topbar">
@@ -175,15 +188,18 @@ export function App() {
           onClick={() => setCollapsed(!collapsed)}><Icon name="panel" size={19} /></button>
         <button className="icon mobile" aria-label="Open navigation" onClick={() => drawer.current?.showModal()}>
           <Icon name="menu" size={21} /></button>
-        <div className="crumb"><span>Workspace</span><Icon name="right" size={14} />Dashboard</div>
+        <div className="crumb"><span>Workspace</span><Icon name="right" size={14} />{title}</div>
         <span role="status" className="connection" data-online={state === 'Connected'}>{state}</span>
       </header>
       <main id="main" tabIndex={-1}>
-        <div className="heading">
+        {active === 'dashboard' && <div className="heading">
           <div><h1>Dashboard</h1><p>Monitor your imports and workspace activity.</p></div>
-          {workspace && !problem && <button className="button" disabled={busy} onClick={() => update('refresh')}>
-            <Icon name="refresh" size={16} />Refresh</button>}
-        </div>
+          {workspace && !problem && <div className="actions">
+            <button className="button" disabled={busy} onClick={() => update('refresh')}>
+              <Icon name="refresh" size={16} />Refresh</button>
+            <a href="#/new" className="button primary"><Icon name="upload" size={16} />New import</a>
+          </div>}
+        </div>}
         {problem || ended || !workspace ?
           <section className="card empty feedback" role={problem ? 'alert' : 'status'}>
             <Icon name={busy ? 'refresh' : restart ? 'shield' : 'alert'} size={30} />
@@ -195,17 +211,10 @@ export function App() {
               </button>
             </>}
           </section> :
+          detailId ? <ImportView key={workspace.id + detailId} id={detailId} /> :
+          active === 'new' ? <NewImport key={workspace.id} /> :
           <>
-            <section className="card imports" aria-labelledby="history-title">
-              <div className="card-heading">
-                <Icon name="history" size={20} /><h2 id="history-title">Import history</h2>
-              </div>
-              <div className="empty">
-                <img src="/empty.svg" width="308" height="152" alt="" />
-                <h3>No imports yet</h3>
-                <p>CSV uploads and API submissions will appear here<br className="desktop" /> once importing is available.</p>
-              </div>
-            </section>
+            <History key={workspace.id} revision={revision} />
             <WorkspaceInfo session={workspace} end={() => update('end')} />
           </>}
       </main>

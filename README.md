@@ -1,8 +1,8 @@
 # AI-Powered Data Quality and Recovery Platform
 
-The current local application connects a React dashboard to FastAPI and PostgreSQL 18. It opens an isolated 24-hour workspace, displays its ID and lifetime, checks connectivity and lets you end the session. History is empty.
+The local React dashboard accepts CSV files in isolated 24-hour workspaces. FastAPI stores the source in PostgreSQL 18. A separate worker checks record structure and resumes from committed progress after interruption. Users can review mismatches and export the processed rows.
 
-**Planned capabilities** include CSV and JSON ingestion, validation, duplicate detection, recovery, machine learning and export. The corresponding workflows are unavailable in this release.
+**Processing is structural.** Business validation, duplicate detection, corrections, JSON intake, machine learning and public deployment remain planned. Empty fields are preserved. A successful job does not certify data quality.
 
 [Design and integrity rules](docs/design.md) · [Engineering log and milestones](docs/engineering.md)
 
@@ -14,7 +14,7 @@ Start Docker Desktop with the local Linux engine. Open PowerShell in the reposit
 python dev.py start
 ```
 
-Keep this terminal open. Startup waits for the database, upgrades the schema to the current Alembic revision and launches the API and Vite. Use **[http://127.0.0.1:5173/](http://127.0.0.1:5173/)** exactly. The application checks that browser origin for changes.
+Keep this terminal open. Startup waits for the database, upgrades the schema to the current Alembic revision and launches FastAPI, one worker and Vite. Use **[http://127.0.0.1:5173/](http://127.0.0.1:5173/)** exactly. The application checks that browser origin for changes.
 
 - [Backend liveness](http://127.0.0.1:8000/api/v1/health/live) should return `{"status":"live"}`.
 - [Database readiness](http://127.0.0.1:8000/api/v1/health/ready) should return `{"status":"ready"}`.
@@ -26,15 +26,36 @@ To stop the application and its database, run in a second PowerShell at the repo
 python dev.py stop
 ```
 
-The named volume is retained. Ctrl+C in the foreground runner stops the web servers only. After a reboot, start Docker Desktop and run the start command again. After sleep, try Refresh first. If the servers are still running but unresponsive, run stop followed by start. Never remove the volume to fix a connection issue. If a port is occupied by another application, leave it alone.
+The named volume is retained. Ctrl+C in the foreground runner stops the web servers and worker, leaving the database running. After a reboot, start Docker Desktop and run the start command again. After sleep, try Refresh first. If the servers are still running but unresponsive, run stop followed by start. Never remove the volume to fix a connection issue. If a port is occupied by another application, leave it alone.
 
-## Manual verification
+## Try a CSV import
 
-1. Open the dashboard. Expect Connected, No imports yet, a workspace ID and local timestamps. Reload. The same ID should return within the 24-hour lifetime.
-2. Open the same URL in a separate private browser session. Expect a different ID. Ordinary tabs in one browser profile share cookies.
-3. End the **test** session, confirm and start a new one. Its ID changes. Refresh the original browser and verify its ID is unchanged.
-4. On a narrow screen open the menu and press Escape. Focus should return to the menu button. The four future areas remain disabled.
-5. Run the automated checks below. The restart check deliberately interrupts local database access. During a longer interruption, Refresh shows an error. Use Try again once readiness recovers.
+1. Open the dashboard. Select **New import** and drop or choose [orders-100.csv](data/samples/orders-100.csv). The synthetic data includes quoted commas, quotes, blank values, padded IDs and a multiline note.
+2. Choose **Upload & preview**. Expect eight preview rows, 100 logical data records and eight columns. The first ID is `000001`. Reload or open the draft from history to verify it is already saved.
+3. Select **Start processing**. Watch the checked count and return to history at any time. Small jobs may finish before the first poll. The sample should finish with 100 processed and zero field-count mismatches.
+4. Open the completed item. Page through the results and choose **Download CSV**. Import identifier columns as text in spreadsheets to avoid numeric conversion. The export includes the header and processed records in source order. All cells are quoted. Formula-like prefixes get an apostrophe, including in headers. Raw values stay unchanged in storage. Treat untrusted files as data and review spreadsheet import settings before opening them.
+5. Reload to confirm history persists. A separate private browser session should see its own empty workspace. Ending a session revokes access. Temporary data stays in the local database after expiry pending the retention milestone.
+
+## Input contract and limits
+
+- Use plain UTF-8 CSV with optional BOM, a comma separator and a unique, nonblank header. Header comparison ignores surrounding spaces and case. Use double quotes for commas and line breaks. Escape a quote by doubling it.
+- Each file is limited to 4 MiB, 10,000 data records, 64 fields per record, 128 characters per column name, 4,096 per field and 32,768 per logical record including line endings. At most two uploads run concurrently per API process. The body must arrive within 30 seconds. A workspace accepts up to 20 drafts or 16 MiB of original input, whichever comes first.
+- Empty files, header-only files, unsupported encodings, ambiguous quotes, binary controls and limit violations fail the upload. Blank lines and wrong-width records get their own ordinals and are excluded from export. Use **Mismatches only** to review them and reimport a corrected file. Empty strings in correctly sized rows are kept.
+- Each upload saves a draft. A fresh selection creates a new submission. Retrying the same selection reuses its key. If a response is lost, check history before selecting the file again. Confirming a draft twice cannot enqueue a second job.
+- On interruption the worker rechecks source bytes and settings and resumes after the last complete 250-record group. An abandoned attempt becomes eligible for recovery after 15 seconds. The launcher restarts the worker up to three times. If progress stalls, run stop and start again. Failed imports cannot be exported.
+
+## CSV API
+
+The [interactive schema](http://127.0.0.1:8000/docs) includes existing session and health routes. All import routes require a live workspace cookie. Mutations also require the configured origin and `X-DQP-Request: 1`.
+
+| Under `/api/v1/imports` | Purpose |
+|---|---|
+| POST collection with `?filename=orders.csv` | Raw `text/csv` body and UUID `Idempotency-Key`. Returns the saved preview. Reusing the key with different bytes or filename returns 409. |
+| GET collection | History in descending creation order. Use `limit` and `offset` for pages of up to 50 items. |
+| GET `/{id}` | File metadata, preview, SHA-256, job status, attempt and committed counts. |
+| POST `/{id}/start` | Confirm one durable job per draft. |
+| GET `/{id}/results` | Completed records and outcomes with pagination and optional `rejected_only=true`. |
+| GET `/{id}/export` | Download completed processed records. Incomplete output returns 409. |
 
 ## Automated checks
 
@@ -49,6 +70,18 @@ With the full application running and no other work in progress, the optional in
 ```powershell
 python -B verify_stack.py --restart-db
 ```
+
+### Reproduce the recovery measurement
+
+Run only when the normal launcher is stopped. This check uses the real project database and creates four synthetic imports in a new workspace. It revokes the session afterward. The records remain stored. Timings include a local test client and exclude browser, network and polling delays.
+
+```powershell
+python dev.py db
+python dev.py migrate
+python dev.py benchmark
+```
+
+The check exits a dedicated child after its first committed group. It waits for lease expiry, resumes with the same worker code and compares every ordinal, value, outcome and export byte with an uninterrupted run. Start the normal app afterward or run the stop command.
 
 ## Local isolation
 
