@@ -1,0 +1,55 @@
+# Local configuration, credentials and private keys
+.env
+*.env
+.env.*
+!.env.example
+.npmrc
+.pypirc
+*.pem
+*.key
+*.p12
+*.pfx
+.secrets/
+secrets/
+
+# Python environments, tests and packaging
+.venv/
+venv/
+.uv-cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Node, build and test output
+node_modules/
+.npm/
+.vite/
+*.tsbuildinfo
+dist/
+build/
+coverage/
+
+# Runtime data, local fixtures and dumps
+/data/*
+!/data/README.md
+!/data/samples/
+!/data/fixtures/
+uploads/
+exports/
+pgdata/
+*.dump
+*.sql.gz
+*.sqlite*
+*.log
+*.tmp
+.local/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,20 @@
+name: dataqualityplatform
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: dataquality
+      POSTGRES_USER: dataquality
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a private development password}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  database:

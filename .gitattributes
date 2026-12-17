@@ -1,0 +1,2 @@
+# Keep text stable across checkouts and the private frontend copy.
+* text=auto eol=lf

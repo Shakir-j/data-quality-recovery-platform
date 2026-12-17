@@ -1,0 +1,121 @@
+from contextlib import asynccontextmanager
+import json
+import logging
+from typing import Literal
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlalchemy.exc import OperationalError, ProgrammingError, TimeoutError
+from sqlalchemy.orm import sessionmaker
+from starlette.exceptions import HTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import sessions
+from .config import Settings
+from .database import make_engine, ready
+
+log = logging.getLogger("uvicorn.error")
+PREFIX = "/api/v1"
+ERRORS = {
+    401: ("SESSION_EXPIRED", "Session expired or invalid. Open a new workspace."),
+    403: ("FORBIDDEN", "This request is not allowed."),
+    404: ("NOT_FOUND", "Resource not found."),
+    405: ("METHOD_NOT_ALLOWED", "Unsupported method."),
+    422: ("INVALID_REQUEST", "Check the request format."),
+    500: ("INTERNAL_ERROR", "Could not complete the request."),
+    503: ("UNAVAILABLE", "Workspace storage is temporarily unavailable."),
+}
+
+
+class Health(BaseModel):
+    status: Literal["live", "ready"]
+
+
+def create_app(settings: Settings, *, test_connection=None):
+    @asynccontextmanager
+    async def lifespan(app):
+        engine = None if test_connection is not None else make_engine(settings)
+        app.state.session = sessionmaker(
+            bind=engine if engine is not None else test_connection,
+            join_transaction_mode="create_savepoint",
+        )
+        try:
+            yield
+        finally:
+            if engine is not None:
+                engine.dispose()
+
+    api = FastAPI(title="Data Quality and Recovery Platform", lifespan=lifespan)
+    api.state.settings = settings
+    hosts = [urlsplit(settings.origin).hostname]
+    if not settings.production:
+        hosts.extend(["localhost", "127.0.0.1"])
+    api.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+
+    def failure(request, status):
+        code, message = ERRORS.get(status, ERRORS[500])
+        response = JSONResponse({"error": {
+            "code": code, "message": message, "request_id": request.state.request_id,
+            "retryable": status == 503,
+        }}, status_code=status)
+        if status == 401 and settings.cookie in request.cookies:
+            response.delete_cookie(settings.cookie, path="/", secure=settings.production,
+                                   httponly=True, samesite="strict")
+        return response
+
+    @api.middleware("http")
+    async def protect(request: Request, call_next):
+        request.state.request_id = uuid4().hex
+        if request.method not in ("GET", "HEAD", "OPTIONS") and (
+            request.headers.get("origin") != settings.origin
+            or request.headers.get("x-dqp-request") != "1"
+        ):
+            response = failure(request, 403)
+        else:
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                log.error(json.dumps({"request": request.state.request_id, "error": type(exc).__name__}))
+                response = failure(request, 500)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Request-ID"] = request.state.request_id
+        route = request.scope.get("route")
+        log.info(json.dumps({"request": request.state.request_id, "method": request.method,
+                             "route": getattr(route, "path", "unmatched"), "status": response.status_code}))
+        return response
+
+    @api.exception_handler(HTTPException)
+    async def http_error(request, exc):
+        return failure(request, exc.status_code)
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        return failure(request, 422)
+
+    @api.exception_handler(OperationalError)
+    @api.exception_handler(TimeoutError)
+    @api.exception_handler(ProgrammingError)
+    async def unavailable(request, exc):
+        log.warning(json.dumps({"request": request.state.request_id, "error": type(exc).__name__}))
+        return failure(request, 503)
+
+    @api.get(PREFIX + "/health/live", tags=["health"])
+    def live() -> Health:
+        return Health(status="live")
+
+    @api.get(PREFIX + "/health/ready", tags=["health"])
+    def readiness(request: Request) -> Health:
+        with request.app.state.session() as session:
+            if not ready(session):
+                raise HTTPException(503)
+        return Health(status="ready")
+
+    api.include_router(sessions.router, prefix=PREFIX)
+    return api
+
+
+app = create_app(Settings.load())
