@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import json
 import logging
@@ -14,7 +15,8 @@ from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import sessions
+from . import imports, sessions
+from .csv_input import InvalidCSV
 from .config import Settings
 from .database import make_engine, ready
 
@@ -25,6 +27,11 @@ ERRORS = {
     403: ("FORBIDDEN", "This request is not allowed."),
     404: ("NOT_FOUND", "Resource not found."),
     405: ("METHOD_NOT_ALLOWED", "Unsupported method."),
+    408: ("UPLOAD_TIMEOUT", "Upload timed out. Retry with the same file."),
+    409: ("CONFLICT", "Submission key conflict or results are not ready. Refresh and check the import."),
+    413: ("TOO_LARGE", "Choose a CSV file up to 4 MiB."),
+    415: ("CSV_REQUIRED", "Upload an uncompressed text/csv file."),
+    429: ("QUOTA", "Workspace limit reached (20 imports or 16 MiB)."),
     422: ("INVALID_REQUEST", "Check the request format."),
     500: ("INTERNAL_ERROR", "Could not complete the request."),
     503: ("UNAVAILABLE", "Workspace storage is temporarily unavailable."),
@@ -39,6 +46,7 @@ def create_app(settings: Settings, *, test_connection=None):
     @asynccontextmanager
     async def lifespan(app):
         engine = None if test_connection is not None else make_engine(settings)
+        app.state.uploads = asyncio.Semaphore(2)
         app.state.session = sessionmaker(
             bind=engine if engine is not None else test_connection,
             join_transaction_mode="create_savepoint",
@@ -56,11 +64,13 @@ def create_app(settings: Settings, *, test_connection=None):
         hosts.extend(["localhost", "127.0.0.1"])
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
-    def failure(request, status):
+    def failure(request, status, csv_message=None):
         code, message = ERRORS.get(status, ERRORS[500])
+        if csv_message:
+            code, message = "INVALID_CSV", csv_message
         response = JSONResponse({"error": {
             "code": code, "message": message, "request_id": request.state.request_id,
-            "retryable": status == 503,
+            "retryable": status in (408, 503),
         }}, status_code=status)
         if status == 401 and settings.cookie in request.cookies:
             response.delete_cookie(settings.cookie, path="/", secure=settings.production,
@@ -92,6 +102,10 @@ def create_app(settings: Settings, *, test_connection=None):
     async def http_error(request, exc):
         return failure(request, exc.status_code)
 
+    @api.exception_handler(InvalidCSV)
+    async def csv_error(request, exc):
+        return failure(request, 422, str(exc))
+
     @api.exception_handler(RequestValidationError)
     async def invalid(request, exc):
         return failure(request, 422)
@@ -115,6 +129,7 @@ def create_app(settings: Settings, *, test_connection=None):
         return Health(status="ready")
 
     api.include_router(sessions.router, prefix=PREFIX)
+    api.include_router(imports.router, prefix=PREFIX)
     return api
 
 

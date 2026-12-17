@@ -97,21 +97,34 @@ def web_checks():
         run("npm.cmd", "--prefix", WEB, "run", task)
 
 
+def start_worker():
+    return subprocess.Popen([PYTHON, "-m", "app.worker"], cwd=BACKEND, env=backend_env())
+
+
 def serve():
     sync_web()
     run("node", WEB / "check-source.mjs")
     stop_before = STOP.read_bytes() if STOP.exists() else None
     children = []
     try:
+        children.append(start_worker())
+        restarts = 0
         children.append(subprocess.Popen(
             [PYTHON, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
              "--port", "8000", "--no-access-log", "--no-proxy-headers"],
             cwd=BACKEND, env=backend_env()))
         children.append(subprocess.Popen(
             ["node", WEB / "node_modules/vite/bin/vite.js"], cwd=WEB, env=BASE))
-        while all(proc.poll() is None for proc in children):
+        while all(proc.poll() is None for proc in children[1:]):
             if STOP.exists() and STOP.read_bytes() != stop_before:
                 return
+            if children[0].poll() is not None and restarts < 3:
+                restarts += 1
+                print(f"Restarting the local worker ({restarts}/3).", flush=True)
+                children[0] = start_worker()
+            elif children[0].poll() is not None and restarts == 3:
+                print("Worker unavailable. Fix the error and restart the launcher.", flush=True)
+                restarts += 1
             time.sleep(1)
             sync_web()
         raise SystemExit("A server stopped unexpectedly. Check the messages above.")
@@ -126,7 +139,8 @@ def serve():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["db", "migrate", "start", "stop", "test", "web", "api-test"])
+    parser.add_argument("action", choices=["db", "migrate", "start", "stop", "test", "web",
+                                           "api-test", "benchmark"])
     action = parser.parse_args().action
     if not PYTHON.exists() or not (WEB / "node_modules").is_dir():
         raise SystemExit("Missing private dependencies. See README.md.")
@@ -144,6 +158,8 @@ def main():
         run(PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=BACKEND, env=backend_env())
     if action in ("web", "test"):
         web_checks()
+    if action == "benchmark":
+        run(PYTHON, "-B", "check_recovery.py", cwd=BACKEND, env=backend_env())
 
 
 if __name__ == "__main__":

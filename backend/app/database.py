@@ -2,7 +2,7 @@ import sqlalchemy as sa
 
 from .config import Settings
 
-HEAD = "0001_workspace"
+HEAD = "0002_csv"
 metadata = sa.MetaData()
 workspaces = sa.Table(
     "workspaces", metadata,
@@ -19,6 +19,85 @@ workspaces = sa.Table(
 )
 
 
+def import_ref():
+    return sa.ForeignKeyConstraint(["workspace_id", "import_id"],
+                                   ["imports.workspace_id", "imports.id"])
+
+
+imports = sa.Table(
+    "imports", metadata,
+    sa.Column("id", sa.Uuid, primary_key=True),
+    sa.Column("workspace_id", sa.Uuid, sa.ForeignKey("workspaces.id"), nullable=False),
+    sa.Column("filename", sa.String(128), nullable=False),
+    sa.Column("byte_count", sa.Integer, nullable=False),
+    sa.Column("fingerprint", sa.String(64), nullable=False),
+    sa.Column("settings", sa.JSON, nullable=False),
+    sa.Column("settings_digest", sa.String(64), nullable=False),
+    sa.Column("columns", sa.JSON, nullable=False),
+    sa.Column("preview", sa.JSON, nullable=False),
+    sa.Column("total", sa.Integer, nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+    sa.UniqueConstraint("workspace_id", "id"),
+    sa.CheckConstraint("total BETWEEN 1 AND 10000 AND byte_count BETWEEN 1 AND 4194304",
+                       name="bounded_import"),
+    sa.Index("ix_import_history", "workspace_id", "created_at", "id"),
+)
+
+chunks = sa.Table(
+    "input_chunks", metadata,
+    sa.Column("workspace_id", sa.Uuid, nullable=False),
+    sa.Column("import_id", sa.Uuid, primary_key=True),
+    sa.Column("sequence", sa.Integer, primary_key=True),
+    sa.Column("payload", sa.LargeBinary, nullable=False),
+    sa.CheckConstraint("sequence BETWEEN 0 AND 15 AND octet_length(payload) BETWEEN 1 AND 262144",
+                       name="bounded_chunk"),
+    import_ref(),
+)
+
+receipts = sa.Table(
+    "idempotency_keys", metadata,
+    sa.Column("workspace_id", sa.Uuid, primary_key=True),
+    sa.Column("operation", sa.String(24), primary_key=True),
+    sa.Column("key", sa.Uuid, primary_key=True),
+    sa.Column("request_digest", sa.String(64), nullable=False),
+    sa.Column("import_id", sa.Uuid, nullable=False),
+    import_ref(),
+)
+
+jobs = sa.Table(
+    "jobs", metadata,
+    sa.Column("workspace_id", sa.Uuid, nullable=False),
+    sa.Column("import_id", sa.Uuid, primary_key=True),
+    sa.Column("status", sa.String(16), nullable=False),
+    sa.Column("checkpoint", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("processed", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("rejected", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("attempt", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+    sa.Column("error", sa.Text),
+    sa.CheckConstraint("status IN ('queued','running','interrupted','completed','failed')",
+                       name="job_state"),
+    sa.CheckConstraint("checkpoint = processed + rejected AND processed >= 0 AND rejected >= 0",
+                       name="reconciled_counts"),
+    sa.Index("ix_job_selection", "status", "updated_at"),
+    import_ref(),
+)
+
+versions = sa.Table(
+    "record_versions", metadata,
+    sa.Column("workspace_id", sa.Uuid, nullable=False),
+    sa.Column("import_id", sa.Uuid, primary_key=True),
+    sa.Column("ordinal", sa.Integer, primary_key=True),
+    sa.Column("valid_from", sa.Integer, primary_key=True),
+    sa.Column("fields", sa.JSON, nullable=False),
+    sa.Column("outcome", sa.String(16), nullable=False),
+    sa.Column("empty_cells", sa.Integer, nullable=False),
+    sa.CheckConstraint("ordinal > 0 AND valid_from = 1 AND empty_cells >= 0", name="initial_record"),
+    sa.CheckConstraint("outcome IN ('processed','wrong_width')", name="structure_outcome"),
+    import_ref(),
+)
+
+
 def make_engine(settings: Settings):
     return sa.create_engine(
         settings.database, pool_pre_ping=True, pool_size=3, max_overflow=0,
@@ -32,5 +111,6 @@ def ready(conn):
         return False
     if conn.scalars(sa.text("SELECT version_num FROM alembic_version")).all() != [HEAD]:
         return False
-    conn.execute(sa.select(workspaces).limit(0))
+    for table in metadata.sorted_tables:
+        conn.execute(sa.select(table).limit(0))
     return True
