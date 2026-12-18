@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .csv_input import SETTINGS, records, settings_digest
 
 VALIDATION = {**SETTINGS, "processor": "validation-v1"}
+RECONCILIATION = {**SETTINGS, "processor": "reconciliation-v1"}
 NUMERIC = {"integer", "decimal"}
 DATES = {"date", "datetime"}
 FORMATS = {
@@ -154,11 +155,16 @@ class Comparison(Strict):
 
 
 class Schema(Strict):
+    # None preserves the exact pre-reconciliation representation. [] means full row.
+    business_key: list[Index] | None = Field(None, max_length=64)
     columns: list[Column] = Field(min_length=1, max_length=64)
     comparisons: list[Comparison] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode="after")
     def compatible(self):
+        key = self.business_key or []
+        if len(set(key)) != len(key) or any(i >= len(self.columns) for i in key):
+            raise ValueError("Choose distinct existing business key columns.")
         seen = set()
         successors = {}
         strict_edges = []
@@ -202,7 +208,8 @@ class Schema(Strict):
     def check_draft(self):
         # New submission safeguards must never change replay of already frozen jobs.
         for i, column in enumerate(self.columns, 1):
-            if (column.required and column.kind == "boolean" and column.format == "1/0"
+            mandatory = column.required or i - 1 in (self.business_key or [])
+            if (mandatory and column.kind == "boolean" and column.format == "1/0"
                     and {"0", "1"}.issubset(column.markers)):
                 raise ValueError(f"Column {i}. Missing markers exclude both required Boolean values.")
         for i, rule in enumerate(self.comparisons, 1):
@@ -220,10 +227,13 @@ class Schema(Strict):
                 if low > high or (low == high and strict):
                     raise ValueError(f"Comparison {i} cannot hold within the selected column bounds.")
 
+    def stored(self):
+        return self.model_dump(exclude={"business_key"} if self.business_key is None else set())
+
     def fingerprint(self):
         # The parser contract contributes to the digest. Worker build compatibility is separate.
         parsing = {k: v for k, v in SETTINGS.items() if k not in ("processor", "group")}
-        return settings_digest({"parsing": parsing, "config": self.model_dump()})
+        return settings_digest({"parsing": parsing, "config": self.stored()})
 
 
 def suggest(name, values):
@@ -327,12 +337,14 @@ class Validator:
     def __init__(self, config):
         self.config = config
         self.width = len(config.columns)
+        self.key = set(config.business_key or [])
         self.fields = [(c, c.bounds(), {c.category(x) for x in c.allowed}) for c in config.columns]
         self.rules = {}
         self.define("row", "WIDTH", [], f"Expected {self.width} fields. Check separators and quoting.")
         for i, c in enumerate(config.columns):
             entries = [
-                (c.required, "REQUIRED", "A value is required. Supply a non-missing value."),
+                (i in self.key, "MISSING_KEY", "Supply this mandatory business key component."),
+                (c.required and i not in self.key, "REQUIRED", "A value is required. Supply a non-missing value."),
                 (c.kind != "string", "INVALID_" + c.kind.upper(),
                  f"Use a valid {c.kind} ({c.format or 'plain notation, up to 38 digits'})."),
                 (c.minimum, "MINIMUM", f"Use a value {'>' if c.exclude_min else '≥'} {c.minimum}."),
@@ -364,7 +376,9 @@ class Validator:
             text = c.normalize(fields[i])
             if not text or text in c.markers:
                 missing.append(i)
-                if c.required:
+                if i in self.key:
+                    errors.append(f"c{i}.MISSING_KEY")
+                elif c.required:
                     errors.append(f"c{i}.REQUIRED")
                 values.append(None)
                 continue

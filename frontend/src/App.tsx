@@ -28,7 +28,7 @@ function Navigation({ close, active }: { close: () => void; active: string }) {
     </div>
     <nav aria-label="Workspace">
       <p className="section-label">Workspace</p>
-      {areas.map(([slug, label, icon]) => slug === 'dashboard' || slug === 'new' || (slug === 'details' && active === 'details') ?
+      {areas.map(([slug, label, icon]) => slug === 'dashboard' || slug === 'new' || slug === 'results' || (slug === 'details' && active === 'details') ?
         <a key={slug} href={slug === 'details' ? location.hash : '#/' + slug} onClick={close} aria-current={active === slug ? 'page' : undefined}><Icon name={icon} />{label}</a> :
         <button key={slug} type="button" disabled title="Not available yet">
           <Icon name={icon} />{label}<Icon name="lock" size={14} />
@@ -99,7 +99,7 @@ export function App() {
   const [route, setRoute] = useState(location.hash)
   const [revision, setRevision] = useState(0)
   const detailId = /^#\/imports\/([\da-f-]{36})$/.exec(route)?.[1]
-  const active = detailId ? 'details' : route === '#/new' ? 'new' : 'dashboard'
+  const active = detailId ? 'details' : route === '#/new' ? 'new' : route === '#/results' ? 'results' : 'dashboard'
   const title = areas.find(([name]) => active === name)?.[1]
   const [workspace, setWorkspace] = useState<Workspace>()
   const [problem, setProblem] = useState<Problem>()
@@ -211,7 +211,11 @@ export function App() {
           </section> :
           detailId ? <ImportView key={workspace.id + detailId} id={detailId} /> :
           active === 'new' ? <NewImport key={workspace.id} workspaceId={workspace.id} /> :
-          <>
+          active === 'results' ? <>
+            <div className="heading"><div><h1>Results &amp; export</h1>
+              <p>Open a completed import to inspect its records and download results.</p></div></div>
+            <History key={'results' + workspace.id} workspaceId={workspace.id} revision={revision} completed />
+          </> : <>
             <History key={workspace.id} workspaceId={workspace.id} revision={revision} />
             <WorkspaceInfo session={workspace} end={() => update('end')} />
           </>}

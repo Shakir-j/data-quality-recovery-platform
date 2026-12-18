@@ -286,3 +286,25 @@ th:first-child { min-width: 52px; }
   .schema-actions button { width: 100%; }
   .metrics { grid-template-columns: repeat(2,1fr); }
 }
+
+/* Record identity and reconciliation */
+.identity { padding: 16px 24px; color: var(--nav); background: #f2f9f8; border-bottom: 1px solid #cee5e2; }
+.identity p, .match-reason { margin: 7px 0; font-size: 14px; line-height: 1.55; }
+.identity p strong, .identity summary { color: var(--teal); }
+.key-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px,100%), 1fr)); gap: 4px 12px; margin: 8px 0; }
+.key-options label { min-width: 0; }
+.outcomes { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; margin-top: 18px; }
+.outcomes div { background: #f3f7fb; border-radius: 9px; padding: 14px; color: var(--nav); }
+.outcomes div:first-child { background: #e6f6f1; color: var(--teal); }
+.outcomes small, .comparison-table small { display: block; font-weight: 600; }
+.outcomes strong { font-size: 26px; font-variant-numeric: tabular-nums; }
+.outcomes span { font-size: 13px; }
+.comparison-table { width: 100%; table-layout: fixed; margin-top: 12px; background: white; }
+.comparison-table .differs > * { background: #fff0d6; color: #743e04; }
+.comparison-table small { margin-top: 4px; }
+@media (max-width: 760px) {
+  .identity { padding: 14px; }
+  .outcomes { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .comparison-table :is(td,th) { padding: 8px 4px; min-width: 0; }
+  .downloads .button { width: 100%; }
+}

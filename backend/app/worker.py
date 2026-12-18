@@ -11,7 +11,8 @@ from .config import Settings
 from .csv_input import GROUP, SETTINGS, InvalidCSV, digest, records, settings_digest
 from .database import chunks, configs, findings, imports, jobs, make_engine, versions, workspaces
 from .job_state import stale
-from .validation import Schema, VALIDATION, Validator
+from .reconciliation import reconcile
+from .validation import RECONCILIATION, Schema, VALIDATION, Validator
 
 MAX_ATTEMPTS = 5
 
@@ -88,6 +89,10 @@ def publish(factory, job, checkpoint, group, final, validation=None):
             if issues:
                 db.execute(findings.insert(), issues)
             changes["profile"] = merge_profile(current.profile, delta)
+        for outcome, name in (("duplicate", "duplicates"), ("conflict", "conflicts")):
+            count = sum(row["outcome"] == outcome for row in group)
+            if count:
+                changes[name] = jobs.c[name] + count
         bad = sum(row["outcome"] in ("wrong_width", "invalid") for row in group)
         # The row lock prevents revocation, but time can still cross expiry during the insert.
         updated = db.execute(jobs.update().where(condition, sa.exists().where(active())).values(
@@ -121,9 +126,12 @@ def process(factory, job, after_commit=None):
             raw = b"".join(db.scalars(sa.select(chunks.c.payload).where(
                 chunks.c.import_id == item.id, chunks.c.workspace_id == item.workspace_id
             ).order_by(chunks.c.sequence)))
+        expected = SETTINGS
+        if schema:
+            expected = VALIDATION if schema.business_key is None else RECONCILIATION
         if (len(raw) != item.byte_count or digest(raw) != item.fingerprint
                 or settings_digest(item.settings) != item.settings_digest
-                or item.settings != (VALIDATION if schema else SETTINGS)):
+                or item.settings != expected):
             raise InvalidCSV("Source or processing settings changed. Upload the original file again.")
         validator = Validator(schema) if schema else None
         reader = records(raw)
@@ -139,6 +147,8 @@ def process(factory, job, after_commit=None):
                 raise InvalidCSV("Record count changed during processing.")
             group = prepare(rows, job, checkpoint, len(item.columns))
             validation = validator.group(group) if validator else None
+            if schema and schema.business_key is not None:
+                reconcile(factory, job, checkpoint, group, schema)
             if not publish(factory, job, checkpoint, group, final, validation):
                 return
             checkpoint = end

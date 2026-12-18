@@ -2,7 +2,7 @@ import sqlalchemy as sa
 
 from .config import Settings
 
-HEAD = "0003_validation"
+HEAD = "0004_reconciliation"
 metadata = sa.MetaData()
 workspaces = sa.Table(
     "workspaces", metadata,
@@ -87,6 +87,10 @@ jobs = sa.Table(
     sa.Column("error", sa.Text),
     sa.Column("config_digest", sa.String(64)),
     sa.Column("profile", sa.JSON),
+    sa.Column("duplicates", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("conflicts", sa.Integer, nullable=False, server_default="0"),
+    sa.CheckConstraint("duplicates >= 0 AND conflicts >= 0 AND duplicates + conflicts <= processed",
+                       name="accepted_balance"),
     sa.ForeignKeyConstraint(["import_id", "config_digest"],
                             ["import_configs.import_id", "import_configs.config_digest"],
                             name="fk_frozen_config"),
@@ -108,7 +112,26 @@ versions = sa.Table(
     sa.Column("outcome", sa.String(16), nullable=False),
     sa.Column("empty_cells", sa.Integer, nullable=False),
     sa.CheckConstraint("ordinal > 0 AND valid_from = 1 AND empty_cells >= 0", name="initial_record"),
-    sa.CheckConstraint("outcome IN ('processed','wrong_width','valid','invalid')", name="structure_outcome"),
+    sa.Column("match_hash", sa.LargeBinary),
+    sa.Column("related_ordinal", sa.Integer),
+    sa.Column("related_valid_from", sa.Integer),
+    sa.Column("related_outcome", sa.String(16)),
+    sa.CheckConstraint("""(outcome IN ('processed','wrong_width','valid','invalid') AND match_hash IS NULL)
+        OR (outcome IN ('accepted','duplicate','conflict') AND match_hash IS NOT NULL
+            AND octet_length(match_hash) = 32)""", name="structure_outcome"),
+    sa.CheckConstraint("""(outcome IN ('duplicate','conflict') AND related_ordinal IS NOT NULL
+            AND related_ordinal < ordinal AND related_valid_from IS NOT NULL
+            AND related_valid_from = valid_from AND related_outcome IS NOT NULL
+            AND related_outcome = 'accepted')
+        OR (outcome NOT IN ('duplicate','conflict') AND related_ordinal IS NULL
+            AND related_valid_from IS NULL AND related_outcome IS NULL)""", name="direct_match"),
+    sa.UniqueConstraint("import_id", "ordinal", "valid_from", "outcome", name="version_outcome"),
+    sa.ForeignKeyConstraint(["import_id", "related_ordinal", "related_valid_from", "related_outcome"],
+                            ["record_versions.import_id", "record_versions.ordinal",
+                             "record_versions.valid_from", "record_versions.outcome"],
+                            name="accepted_target"),
+    sa.Index("ix_accepted_match", "import_id", "match_hash",
+             postgresql_where=sa.text("outcome = 'accepted'")),
     sa.Index("ix_record_outcome", "import_id", "outcome", "ordinal"),
     import_ref(),
 )

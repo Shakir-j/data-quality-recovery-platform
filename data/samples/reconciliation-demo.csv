@@ -1,0 +1,13 @@
+order_id,customer,amount
+0001,Client A,500.00
+0002,Client B,700.00
+0001,Client A,500.00
+0001,Client A,900.00
+0003,Client C,-100.00
+0004,Client D,300.00
+0002,Client B,700.0
+0003,Client C,100.00
+0004,Client E,300.00
+0005,Client F,250.00
+0005,Client F,250.00
+0006,,150.00

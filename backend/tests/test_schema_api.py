@@ -20,6 +20,13 @@ EXPECTED = {
 }
 
 
+@pytest.fixture(autouse=True)
+def validation_era_drafts(monkeypatch):
+    from app import imports as routes
+    from app.validation import VALIDATION
+    monkeypatch.setattr(routes, "UPLOAD_SETTINGS", VALIDATION)
+
+
 def demo():
     return {"columns": [
         dict(name="id", kind="string", required=True, format="digits"),

@@ -229,3 +229,52 @@ test('integer switch flags empty exclusive intervals and lets users repair them'
   fireEvent.click(screen.getByLabelText('Exclusive maximum'))
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+test('identity selection submits header indices and reports mandatory fields on review', async () => {
+  const fetch = transport().mockResolvedValueOnce(Response.json({...review, reconciliation:true}))
+    .mockImplementationOnce(async (_, init) => Response.json({
+      config: JSON.parse(String(init?.body)).config, config_digest:'saved',
+    }))
+  render(<SchemaPanel path="/imports/demo" draft started={vi.fn()} />)
+  await screen.findByText('Full record · exact duplicates only')
+  fireEvent.click(screen.getByText('Choose business key columns'))
+  fireEvent.click(screen.getByLabelText('Key qty'))
+  fireEvent.click(screen.getByLabelText('Key id'))
+  expect((screen.getByLabelText('Required id') as HTMLInputElement).disabled).toBe(true)
+  expect(screen.getByText('Business key · id + qty')).toBeTruthy()
+  fireEvent.click(screen.getByText('Use full record'))
+  expect((screen.getByLabelText('Required id') as HTMLInputElement).checked).toBe(false)
+  fireEvent.click(screen.getByLabelText('Key id'))
+  fireEvent.click(screen.getByText('Save & review schema'))
+  await screen.findByText('Review schema')
+  expect(screen.getByText('Business key · id')).toBeTruthy()
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body)).config.business_key).toEqual([0])
+})
+
+test.each(['duplicate','conflict'])('inspect %s and navigate to earliest accepted row', async outcome => {
+  const linked = {ordinal:2, outcome, fields:[outcome === 'conflict' ? '900' : '700.0'],
+    related_ordinal:1, related_valid_from:1, empty_cells:0}
+  const fetch = transport().mockImplementation(async url => {
+    const path = String(url)
+    if (path.endsWith('/summary')) return Response.json({...summary, accepted:1, total:2, valid:2,
+      duplicate:Number(outcome === 'duplicate'), conflict:Number(outcome === 'conflict'), invalid:0,
+      accepted_percent:50, pass_percent:100, invalid_percent:0, duplicate_percent:0, conflict_percent:0,
+      rules:{}, counts:{}, finding_count:0})
+    if (path.includes('/results?')) return Response.json({total:1, items:[linked]})
+    if (path.endsWith('/results/2')) return Response.json({...linked, original:['700.00'], issues:{},
+      reason:outcome === 'conflict' ? 'KEY_CONFLICT' : 'EXACT_MATCH',
+      differences:outcome === 'conflict' ? [0] : []})
+    if (path.endsWith('/results/1')) return Response.json({ordinal:1, outcome:'accepted', fields:['700.00'], issues:{}})
+    throw Error('Unexpected request')
+  })
+  render(<ValidationResults item={item} />)
+  await screen.findByText('Reconciliation summary')
+  fireEvent.change(screen.getByLabelText('Filter records'), {target:{value:outcome}})
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('outcome='+outcome))).toBe(true))
+  fireEvent.click(await screen.findByText('Inspect #2'))
+  await screen.findByText('Open accepted record #1')
+  expect(!!screen.queryByText('Different')).toBe(outcome === 'conflict')
+  expect(screen.getByText('Reconciliation JSON')).toBeTruthy()
+  fireEvent.click(screen.getByText('Open accepted record #1'))
+  await screen.findByText('Record 1 · accepted')
+})

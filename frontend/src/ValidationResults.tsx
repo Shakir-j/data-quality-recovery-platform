@@ -5,11 +5,15 @@ import { Icon } from './Icon'
 
 type Rule = { columns: number[]; code: string; message: string }
 type Summary = {
+  accepted?: number; duplicate?: number; conflict?: number
+  invalid_percent?: number; accepted_percent?: number; duplicate_percent?: number; conflict_percent?: number
   valid: number; invalid: number; total: number; pass_percent: number; finding_count: number
   counts: Record<string, number>; rules: Record<string, Rule>
   missing: number[]; invalid_by_column: number[]
 }
-type Inspection = ResultRow & { issues: Record<string, Rule> }
+type Inspection = ResultRow & {
+  original?: string[]; reason?: string; differences?: number[]
+  issues: Record<string, Rule> }
 type Affected = { ordinal: number; fields: string[]; issues: string[] }
 
 function title(rule: Rule, names: string[]) {
@@ -24,23 +28,36 @@ function Finding({ rule, names, fields }: { rule: Rule; names: string[]; fields:
   </div>
 }
 
-function Inspect({ path, n, names }: { path: string; n: number; names: string[] }) {
+function Inspect({ path, n, names, navigate }: { navigate: (n: number) => void; path: string; n: number; names: string[] }) {
   const { data, feedback } = useData<Inspection>(path + '/results/' + n)
   if (!data || feedback) return feedback
   return <section className="record-detail" aria-label={'Record ' + n}>
     <h3>Record {n} · {data.outcome}</h3>
     {Object.entries(data.issues).map(([k, rule]) =>
       <Finding key={k} rule={rule} names={names} fields={data.fields} />)}
-    <h4>Original fields</h4>
+    {data.original && data.related_ordinal && <>
+      <p className="match-reason">{data.outcome === 'duplicate'
+        ? 'All values match after applying the confirmed types and rules.'
+        : 'The business key matches, but the highlighted values differ.'} <code>{data.reason}</code></p>
+      <button type="button" className="text-link" onClick={() => navigate(data.related_ordinal!)}>
+        Open accepted record #{data.related_ordinal}</button>
+      <table className="comparison-table"><thead><tr><th>Column</th><th>Accepted #{data.related_ordinal}</th>
+        <th>Current #{n}</th></tr></thead><tbody>{names.map((name, i) =>
+        <tr key={i} className={data.differences?.includes(i) ? 'differs' : undefined}>
+          <th>{name}{data.differences?.includes(i) && <small>Different</small>}</th>
+          <td>{JSON.stringify(data.original![i])}</td><td>{JSON.stringify(data.fields[i])}</td>
+        </tr>)}</tbody></table>
+    </>}
+    {!data.original && <><h4>Original fields</h4>
     <div className="raw-fields">
       {Array.from({length: Math.max(names.length, data.fields.length)}, (_, j) =>
         <div key={j}><strong>{names[j] ?? 'Extra field ' + (j + 1)}</strong>
           <code>{data.fields[j] === undefined ? 'Absent' : JSON.stringify(data.fields[j])}</code></div>)}
-    </div>
+    </div></>}
   </section>
 }
 
-function Records({ path, names }: { path: string; names: string[] }) {
+function Records({ path, names, reconciled }: { reconciled: boolean; path: string; names: string[] }) {
   const [offset, setOffset] = useState(0)
   const [filter, setFilter] = useState('')
   const [selected, setSelected] = useState<number>()
@@ -50,10 +67,14 @@ function Records({ path, names }: { path: string; names: string[] }) {
   return <section className="card validation-list">
     <div className="card-heading"><h2>Records</h2>
       <select aria-label="Filter records" value={filter} onChange={e => { setFilter(e.target.value); move(0) }}>
-        <option value="">All records</option><option value="valid">Valid only</option>
+        <option value="">All records</option>
+        {reconciled ? <><option value="accepted">Accepted only</option>
+          <option value="duplicate">Duplicates only</option><option value="conflict">Conflicts only</option></>
+          : <option value="valid">Valid only</option>}
         <option value="invalid">Invalid only</option></select></div>
     {feedback || (data && (!data.total ? <p className="notice">No records match this filter.</p> : <>
-      {selected !== undefined && <Inspect n={selected} names={names} path={path} />}
+      {selected !== undefined && <Inspect n={selected} names={names} path={path}
+        navigate={n => { setFilter(''); setOffset(Math.floor((n - 1) / 20) * 20); setSelected(n) }} />}
       <div className="scroll" tabIndex={0} role="region" aria-label="Validated records">
         <table><thead><tr><th>Record</th><th>Outcome</th>
           {Array.from({length: Math.max(names.length, ...data.items.map(r => r.fields.length))}, (_, j) =>
@@ -64,7 +85,7 @@ function Records({ path, names }: { path: string; names: string[] }) {
                 setSelected(selected === row.ordinal ? undefined : row.ordinal)
                 e.currentTarget.closest('section')?.scrollIntoView?.({ block: 'start' })
               }}>{selected === row.ordinal ? 'Close' : 'Inspect'} #{row.ordinal}</button></th>
-            <td>{row.outcome}</td>
+            <td>{row.outcome}{row.related_ordinal && ' → #' + row.related_ordinal}</td>
             {Array.from({length: Math.max(names.length, row.fields.length)}, (_, i) =>
               <td key={i}>{row.fields[i] ?? <em>Absent</em>}</td>)}
           </tr>)}</tbody></table>
@@ -96,7 +117,7 @@ function Findings({ stats, names, path }: { stats: Summary; names: string[]; pat
   </section>
 }
 
-function Downloads({ path, id }: { path: string; id: string }) {
+function Downloads({ path, id, reconciled }: { reconciled: boolean; path: string; id: string }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   async function download(kind: string) {
@@ -106,19 +127,23 @@ function Downloads({ path, id }: { path: string; id: string }) {
       const blob = await (await request(path + '/export?kind=' + kind)).blob()
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
-      link.download = kind + '-' + id + (kind === 'findings' ? '.json' : '.csv')
+      link.download = kind + '-' + id + (kind === 'findings' || kind === 'reconciliation' ? '.json' : '.csv')
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(link.href), 30000)
     } catch (e) { setError(problemText(e)) }
     finally { setBusy('') }
   }
   return <>
-    <div className="downloads">{Object.entries({valid: 'Valid CSV', invalid: 'Invalid CSV', findings: 'Findings JSON'})
+    <div className="downloads">{Object.entries(reconciled ? {
+      accepted: 'Accepted CSV', duplicate: 'Duplicates CSV', conflict: 'Conflicts CSV',
+      invalid: 'Invalid CSV', reconciliation: 'Reconciliation JSON', findings: 'Findings JSON',
+    } : {valid: 'Valid CSV', invalid: 'Invalid CSV', findings: 'Findings JSON'})
       .map(([k, label]) => <button key={k} className="button" disabled={!!busy} onClick={() => download(k)}>
         <Icon name="download" size={16} />{busy === k ? 'Preparing…' : label}</button>)}</div>
     {error && <Feedback message={error} />}
-    <p className="export-note">CSV protects formula prefixes. Invalid CSV can contain uneven rows.
-      The JSON report includes original values for investigation.</p>
+    <p className="export-note">CSV protects formula prefixes. Invalid CSV can contain uneven rows.{' '}
+      {reconciled ? 'Reconciliation JSON includes all original rows and match references. Findings JSON covers invalid rows.'
+        : 'The JSON report includes original values for investigation.'}</p>
   </>
 }
 
@@ -126,13 +151,22 @@ export function ValidationResults({ item }: { item: ImportDetail }) {
   const path = '/imports/' + item.id
   const { data, feedback } = useData<Summary>(path + '/summary')
   if (!data || feedback) return feedback
+  const reconciled = data.accepted !== undefined
   return <>
     <section className="card profile">
-      <h2>Validation summary</h2>
+      <h2>{reconciled ? 'Reconciliation summary' : 'Validation summary'}</h2>
+      {reconciled && <div className="outcomes">{[
+        ['Accepted', data.accepted, data.accepted_percent], ['Duplicates', data.duplicate, data.duplicate_percent],
+        ['Conflicts', data.conflict, data.conflict_percent], ['Invalid', data.invalid, data.invalid_percent],
+      ].map(([label, count, rate]) => <div key={label}><small>{label}</small>
+        <strong>{pages(Number(count))}</strong> <span>{rate}%</span></div>)}</div>}
       <div className="metrics">{[
-        ['Total records', pages(data.total)], ['Valid', pages(data.valid)], ['Invalid', pages(data.invalid)],
+        ['Total records', pages(data.total)], [reconciled ? 'Passed validation' : 'Valid', pages(data.valid)],
+        ...(!reconciled ? [['Invalid', pages(data.invalid)]] : []),
         ['Findings', pages(data.finding_count)], ['Pass rate', data.pass_percent + '%'],
       ].map(([label, value]) => <div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div>
+      {reconciled && <p className="export-note">Duplicates and conflicts passed validation. Only accepted records
+        enter the clean export. Percentages use all records.</p>}
       <details><summary>Column profile and rule counts</summary>
         <p>Missing counts include optional fields. Each affected column counts a record once.
           Uneven rows count only at record level.</p>
@@ -141,10 +175,10 @@ export function ValidationResults({ item }: { item: ImportDetail }) {
             <td>{data.missing[i]}</td><td>{data.invalid_by_column[i]}</td></tr>)}</tbody></table></div>
         {Object.entries(data.rules).map(([k,r]) => <p key={k}>{title(r, item.columns)} · {data.counts[k]}</p>)}
       </details>
-      <Downloads path={path} id={item.id} />
+      <Downloads reconciled={reconciled} path={path} id={item.id} />
     </section>
     {data.invalid ? <Findings stats={data} names={item.columns} path={path} /> :
       <p className="notice">No findings. All records passed the confirmed rules.</p>}
-    <Records path={path} names={item.columns} />
+    <Records reconciled={reconciled} path={path} names={item.columns} />
   </>
 }

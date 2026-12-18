@@ -23,15 +23,16 @@ function historyActive(page: Page<ImportItem>) {
   return page.items.some(ongoing)
 }
 
-export function History({ revision, workspaceId }: { revision: number; workspaceId: string }) {
+export function History({ revision, workspaceId, completed = false }: { revision: number; workspaceId: string; completed?: boolean }) {
   const [offset, setOffset] = useState(0)
   const { data, feedback } = useData<Page<ImportItem>>('/imports?limit=8&offset=' + offset +
-    '&workspace_id=' + workspaceId, revision, historyActive)
+    '&workspace_id=' + workspaceId + (completed ? '&completed_only=true' : ''), revision, historyActive)
   return <section className="card imports" aria-labelledby="history-title">
-    <div className="card-heading"><Icon name="history" size={20} /><h2 id="history-title">Import history</h2></div>
+    <div className="card-heading"><Icon name="history" size={20} /><h2 id="history-title">{completed ? 'Completed imports' : 'Import history'}</h2></div>
     {feedback || (data && (data.total === 0 ?
       <div className="empty"><img src="/empty.svg" width="308" height="152" alt="" />
-        <h3>No imports yet</h3><p>Start a new import to preview your first CSV file.</p></div> :
+        <h3>{completed ? 'No completed imports yet' : 'No imports yet'}</h3>
+        <p>{completed ? 'Finish a draft to see results here.' : 'Start a new import to preview your first CSV file.'}</p></div> :
       <>
         <div className="list-header history-grid" aria-hidden="true">
           <span>File</span><span>Records</span><span>Status</span><span>Uploaded</span>
@@ -169,7 +170,7 @@ export function ImportView({ id }: { id: string }) {
   if (!item || feedback) return <><Back />{feedback}</>
   const done = item.status === 'completed'
   const draft = item.status === 'preview'
-  const validation = item.processor === 'validation-v1'
+  const validation = item.processor === 'validation-v1' || item.processor === 'reconciliation-v1'
   const progress = pages(item.checkpoint) + ' of ' + pages(item.total)
   return <div className="import-view">
     <Back />

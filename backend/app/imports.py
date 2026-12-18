@@ -19,11 +19,13 @@ from .csv_input import (CHUNK, MAX_BYTES, SETTINGS, InvalidCSV, check_name, dige
 from .database import chunks, configs, findings, imports, jobs, receipts, versions, workspaces
 from .sessions import identity
 from .job_state import stale
-from .validation import Schema, Strict, VALIDATION, Validator, infer
+from .reconciliation import relationship
+from .validation import RECONCILIATION, Schema, Strict, VALIDATION, Validator, infer
 
 router = APIRouter(prefix="/imports", tags=["CSV imports"])
 MAX_IMPORTS = 20
-UPLOAD_SETTINGS = VALIDATION
+UPLOAD_SETTINGS = RECONCILIATION
+CONFIGURABLE = (VALIDATION["processor"], RECONCILIATION["processor"])
 
 
 class Summary(BaseModel):
@@ -46,7 +48,20 @@ class Detail(Summary):
     fingerprint: str
     processor: str
     config_digest: str | None
+    duplicates: int
+    conflicts: int
 
+    @property
+    def reconciled(self):
+        return self.processor == RECONCILIATION["processor"]
+
+    def counts(self):
+        if self.reconciled:
+            return {"accepted": self.processed - self.duplicates - self.conflicts,
+                    "duplicate": self.duplicates, "conflict": self.conflicts, "invalid": self.rejected}
+        if self.config_digest:
+            return {"valid": self.processed, "invalid": self.rejected}
+        return {"processed": self.processed, "wrong_width": self.rejected}
 
 class History(BaseModel):
     items: list[Summary]
@@ -58,6 +73,8 @@ class Record(BaseModel):
     fields: list[str]
     outcome: str
     empty_cells: int
+    related_ordinal: int | None = None
+    related_valid_from: int | None = None
 
 
 class Results(BaseModel):
@@ -84,6 +101,7 @@ def select_imports(workspace, detailed=False):
     columns += [sa.func.coalesce(jobs.c[key], 0).label(key)
                 for key in ("checkpoint", "processed", "rejected", "attempt")]
     if detailed:
+        columns.extend([sa.func.coalesce(jobs.c[k], 0).label(k) for k in ("duplicates", "conflicts")])
         columns.extend([imports.c.columns, imports.c.preview, imports.c.fingerprint,
                         imports.c.settings["processor"].as_string().label("processor"), jobs.c.config_digest])
     return (sa.select(*columns).select_from(imports.outerjoin(jobs))
@@ -183,11 +201,13 @@ Limit = Annotated[int, Query(ge=1, le=50)]
 
 @router.get("")
 def history(request: Request, offset: Offset = 0, limit: Limit = 10,
-            workspace_id: UUID | None = None) -> History:
+            workspace_id: UUID | None = None, completed_only: bool = False) -> History:
     with request.app.state.session() as db:
         workspace = owner(request, db, expected=workspace_id)
         query = select_imports(workspace).order_by(imports.c.created_at.desc(), imports.c.id.desc())
-        total = db.scalar(sa.select(sa.func.count()).where(imports.c.workspace_id == workspace))
+        if completed_only:
+            query = query.where(jobs.c.status == "completed")
+        total = db.scalar(sa.select(sa.func.count()).select_from(query.order_by(None).subquery()))
         return History(items=list(db.execute(query.limit(limit).offset(offset)).mappings()), total=total)
 
 
@@ -224,6 +244,8 @@ def confirmed(row, item):
     if not row or row.config_digest != item.config_digest:
         raise HTTPException(409)
     config = Schema.model_validate(row.definition)
+    if item.reconciled != (config.business_key is not None):
+        raise HTTPException(409)
     if config.fingerprint() != item.config_digest or [c.name for c in config.columns] != item.columns:
         raise HTTPException(409)
     return config
@@ -235,11 +257,11 @@ def schema_review(request: Request, import_id: UUID):
     with request.app.state.session() as db:
         workspace = owner(request, db)
         item = lookup(db, workspace, import_id)
-        if item.processor != VALIDATION["processor"]:
+        if item.processor not in CONFIGURABLE:
             raise HTTPException(409)
         row = definition(db, workspace, import_id)
         frozen = item.status != "preview"
-        result = dict(config=row.definition if row else None,
+        result = dict(reconciliation=item.reconciled, config=row.definition if row else None,
                       config_digest=row.config_digest if row else None, frozen=frozen)
         if frozen:
             confirmed(row, item)
@@ -264,24 +286,29 @@ def save_schema(request, import_id, data):
     except (ValueError, RecursionError):
         raise HTTPException(422) from None
     config = update.config
-    fingerprint = config.fingerprint()
     with request.app.state.session.begin() as db:
         workspace = owner(request, db, lock=True)
         item = lookup(db, workspace, import_id)
-        if item.processor != VALIDATION["processor"] or item.status != "preview":
+        if item.processor not in CONFIGURABLE or item.status != "preview":
             raise HTTPException(409)
         if [c.name for c in config.columns] != item.columns:
             raise HTTPException(422, detail={"schema": "Column names and order must match the file."})
+        if item.reconciled:
+            if config.business_key is None:
+                config.business_key = []
+        elif config.business_key is not None:
+            raise HTTPException(422, detail={"schema": "Identity changes require a new import."})
+        fingerprint = config.fingerprint()
         current = definition(db, workspace, item.id)
         if update.config_digest != (current.config_digest if current else None):
             raise HTTPException(409)
-        values = dict(definition=config.model_dump(), config_digest=fingerprint)
+        values = dict(definition=config.stored(), config_digest=fingerprint)
         if current:
             db.execute(configs.update().where(configs.c.workspace_id == workspace,
                                               configs.c.import_id == item.id).values(**values))
         else:
             db.execute(configs.insert().values(workspace_id=workspace, import_id=item.id, **values))
-    return {"config_digest": fingerprint, "config": config}
+    return {"config_digest": fingerprint, "config": config.stored()}
 
 
 @router.put("/{import_id}/schema")
@@ -309,7 +336,7 @@ def start(request: Request, import_id: UUID, config_digest: str | None = Query(
     with request.app.state.session.begin() as db:
         workspace = owner(request, db, lock=True)
         item = lookup(db, workspace, import_id)
-        if item.processor == VALIDATION["processor"]:
+        if item.processor in CONFIGURABLE:
             if config_digest is None:
                 raise HTTPException(409)
             if item.status == "preview":
@@ -346,15 +373,20 @@ def issue_query(query, rule=None):
     return query
 
 
-def profile(db, workspace, item):
+def profile(db, workspace, item, schema=None):
     if not item.config_digest:
         raise HTTPException(409)
     data = db.scalar(sa.select(jobs.c.profile).where(jobs.c.import_id == item.id,
                                                      jobs.c.workspace_id == workspace))
-    rules = Validator(confirmed(definition(db, workspace, item.id), item)).rules
+    rules = Validator(schema or confirmed(definition(db, workspace, item.id), item)).rules
     if not data or not data["counts"].keys() <= rules.keys():
         raise HTTPException(409)
-    return {**data, "rules": {k: rules[k] for k in data["counts"]},
+    extra = {}
+    if item.reconciled:
+        for name, count in item.counts().items():
+            extra[name] = count
+            extra[name + "_percent"] = round(100 * count / item.total, 2)
+    return {**data, **extra, "rules": {k: rules[k] for k in data["counts"]},
             "total": item.total, "valid": item.processed, "invalid": item.rejected,
             "finding_count": sum(data["counts"].values()),
             "pass_percent": round(100 * item.processed / item.total, 2)}
@@ -367,17 +399,18 @@ def summary(request: Request, import_id: UUID):
         return profile(db, workspace, item)
 
 
-@router.get("/{import_id}/results")
+@router.get("/{import_id}/results", response_model_exclude_none=True)
 def results(request: Request, import_id: UUID, offset: Offset = 0, limit: Limit = 25,
-            rejected_only: bool = False, outcome: Literal["valid", "invalid"] | None = None) -> Results:
+            rejected_only: bool = False, outcome: Literal["valid", "invalid", "accepted", "duplicate", "conflict"] | None = None) -> Results:
     with request.app.state.session() as db:
         _, item, query = completed(request, db, import_id)
-        if outcome and (not item.config_digest or rejected_only):
+        counts = item.counts()
+        if outcome and (outcome not in counts or rejected_only):
             raise HTTPException(422)
         if rejected_only or outcome:
             category = outcome or ("invalid" if item.config_digest else "wrong_width")
             query = query.where(versions.c.outcome == category)
-        total = item.processed if outcome == "valid" else item.rejected if rejected_only or outcome else item.total
+        total = counts[outcome] if outcome else item.rejected if rejected_only else item.total
         rows = db.execute(query.limit(limit).offset(offset)).mappings()
         return Results(items=list(rows), total=total)
 
@@ -400,11 +433,11 @@ def issues(request: Request, import_id: UUID, offset: Offset = 0, limit: Limit =
 @router.get("/{import_id}/results/{ordinal}")
 def inspect_record(request: Request, import_id: UUID, ordinal: int):
     with request.app.state.session() as db:
-        _, item, query = completed(request, db, import_id)
+        workspace, item, query = completed(request, db, import_id)
         if not 1 <= ordinal <= item.total:
             raise HTTPException(404)
         row = db.execute(query.where(versions.c.ordinal == ordinal)).mappings().one()
-        record = Record.model_validate(row).model_dump()
+        record = Record.model_validate(row).model_dump(exclude_none=True)
         if row.outcome == "invalid":
             keys = db.scalar(sa.select(findings.c["keys"]).where(
                 findings.c.workspace_id == row.workspace_id, findings.c.import_id == item.id,
@@ -413,6 +446,14 @@ def inspect_record(request: Request, import_id: UUID, ordinal: int):
                 raise HTTPException(409)
             rules = profile(db, row.workspace_id, item)["rules"]
             return record | {"issues": {k: rules[k] for k in keys}}
+        if row.related_ordinal:
+            original = db.scalar(query.with_only_columns(versions.c.fields).where(
+                versions.c.ordinal == row.related_ordinal, versions.c.valid_from == row.related_valid_from,
+                versions.c.outcome == "accepted"))
+            if original is None:
+                raise HTTPException(409)
+            schema = confirmed(definition(db, workspace, item.id), item)
+            record.update(relationship(schema, row, original), original=original)
         return record | {"issues": {}}
 
 
@@ -440,8 +481,41 @@ def report(db, workspace, item, query):
         "X-Content-Type-Options": "nosniff"})
 
 
+def reconciliation_report(db, workspace, item, query):
+    schema = confirmed(definition(db, workspace, item.id), item)
+    stats = profile(db, workspace, item, schema)
+    header = dict(import_id=str(item.id), config_digest=item.config_digest,
+                  business_key=schema.business_key, columns=item.columns, summary=stats)
+    buf = BytesIO()
+    buf.write(json.dumps(header, ensure_ascii=False).encode()[:-1] + b',"records":[')
+    original = versions.alias("original")
+    query = query.outerjoin(original, sa.and_(
+        original.c.workspace_id == workspace, original.c.import_id == versions.c.import_id,
+        original.c.ordinal == versions.c.related_ordinal,
+        original.c.valid_from == versions.c.related_valid_from)).add_columns(
+            original.c.fields.label("original"))
+    seen = dict.fromkeys(item.counts(), 0)
+    with db.execute(query.execution_options(yield_per=100)) as rows:
+        for i, row in enumerate(rows, 1):
+            if row.ordinal != i or row.outcome not in seen:
+                raise HTTPException(409)
+            seen[row.outcome] += 1
+            if i > 1:
+                buf.write(b",")
+            entry = dict(ordinal=i, valid_from=row.valid_from, outcome=row.outcome, fields=row.fields)
+            if row.related_ordinal:
+                entry.update(relationship(schema, row, row.original))
+            buf.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode())
+    if seen != item.counts():
+        raise HTTPException(409)
+    buf.write(b"]}")
+    return Response(buf.getvalue(), media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="reconciliation-{item.id}.json"',
+        "X-Content-Type-Options": "nosniff"})
+
+
 @router.get("/{import_id}/export", response_class=Response)
-def export(request: Request, import_id: UUID, kind: Literal["valid", "invalid", "findings"] | None = None):
+def export(request: Request, import_id: UUID, kind: Literal["valid", "invalid", "findings", "accepted", "duplicate", "conflict", "reconciliation"] | None = None):
     """Export original values by outcome or a structured JSON report."""
     with request.app.state.session() as db:
         workspace, item, query = completed(request, db, import_id)
@@ -449,7 +523,12 @@ def export(request: Request, import_id: UUID, kind: Literal["valid", "invalid", 
             raise HTTPException(409)
         if kind == "findings":
             return report(db, workspace, item, query)
-        category = kind or ("valid" if item.config_digest else "processed")
+        if kind == "reconciliation" and item.reconciled:
+            return reconciliation_report(db, workspace, item, query)
+        counts = item.counts()
+        category = kind or ("accepted" if item.reconciled else "valid" if item.config_digest else "processed")
+        if category not in counts:
+            raise HTTPException(422)
         output = StringIO(newline="")
         writer = csv.writer(output, quoting=csv.QUOTE_ALL)
         writer.writerow(map(spreadsheet_cell, item.columns))
@@ -459,7 +538,7 @@ def export(request: Request, import_id: UUID, kind: Literal["valid", "invalid", 
             for row in rows:
                 writer.writerow(map(spreadsheet_cell, row.fields))
                 count += 1
-        if count != (item.rejected if category == "invalid" else item.processed):
+        if count != counts[category]:
             raise HTTPException(409)
         return Response(output.getvalue(), media_type="text/csv", headers={
             "Content-Disposition": f'attachment; filename="{category}-{import_id}.csv"',

@@ -20,8 +20,8 @@ type Column = {
   minimum?: string | null; maximum?: string | null; exclude_min?: boolean; exclude_max?: boolean
 }
 type Suggestion = Column & { reason: string; examples: string[] }
-type Config = { columns: Column[]; comparisons: Comparison[] }
-type Review = { config_digest: string | null; config: Config | null; frozen: boolean
+type Config = { business_key?: number[]; columns: Column[]; comparisons: Comparison[] }
+type Review = { reconciliation?: boolean; config_digest: string | null; config: Config | null; frozen: boolean
   sample_size: number; skipped: number; suggestions: Suggestion[] }
 
 function numeric(kind: Kind) {
@@ -88,8 +88,8 @@ function integerProblem(c: Column) {
   return first > last ? c.name + ' has no integer within its bounds. Adjust the limits before saving.' : ''
 }
 
-function describe(c: Column) {
-  return [c.required ? 'Required' : 'Optional', c.format, c.trim && 'Trim spaces',
+function describe(c: Column, key = false) {
+  return [key ? 'Required key' : c.required ? 'Required' : 'Optional', c.format, c.trim && 'Trim spaces',
     c.markers?.length && 'Missing ' + JSON.stringify(c.markers),
     c.minimum && 'Minimum ' + (c.exclude_min ? '> ' : '≥ ') + c.minimum,
     c.maximum && 'Maximum ' + (c.exclude_max ? '< ' : '≤ ') + c.maximum,
@@ -99,19 +99,40 @@ function describe(c: Column) {
   ].filter(Boolean).join(' · ')
 }
 
+function Identity({ config, change }: { config: Config; change?: (key: number[]) => void }) {
+  const key = config.business_key
+  if (!key) return null
+  return <section className="identity" aria-label="Record identity">
+    <h3>Record identity</h3>
+    <p><strong>{key.length ? 'Business key · ' + key.map(i => config.columns[i]!.name).join(' + ')
+      : 'Full record · exact duplicates only'}</strong></p>
+    <p>Only records that pass validation can match. The first accepted record in this file is the reference.
+      {key.length ? ' Every key field is mandatory. Different values under the same key create a conflict.'
+        : ' Compare all typed values. Select one or more key columns to detect conflicts.'}</p>
+    {change && <details><summary>Choose business key columns</summary>
+      <div className="key-options">{config.columns.map((c, i) =>
+        <label key={i} className="check"><input type="checkbox" aria-label={'Key ' + c.name}
+          checked={key.includes(i)} onChange={e => change(e.target.checked
+            ? [...key, i].sort((a,b) => a-b) : key.filter(k => k !== i))} />{c.name}</label>)}</div>
+      {!!key.length && <button type="button" className="text-link" onClick={() => change([])}>Use full record</button>}
+    </details>}
+  </section>
+}
+
 function Saved({ config }: { config: Config }) {
   return <>
+    <Identity config={config} />
     <div className="scroll schema-review"><table><thead><tr><th>Column</th><th>Selected type</th><th>Rules</th></tr></thead>
-      <tbody>{config.columns.map(c => <tr key={c.name}><th>{c.name}</th>
-        <td>{types[c.kind]}</td><td>{describe(c)}</td></tr>)}</tbody></table></div>
+      <tbody>{config.columns.map((c,i) => <tr key={c.name}><th>{c.name}</th>
+        <td>{types[c.kind]}</td><td>{describe(c, config.business_key?.includes(i))}</td></tr>)}</tbody></table></div>
     <div className="review-comparisons"><strong>Column comparisons · {config.comparisons.length}</strong>
       {config.comparisons.map((rule, i) => <p key={i}>{comparisonText(rule, config.columns)}</p>)}
     </div>
   </>
 }
 
-function FieldEditor({ c, hint, update, notice }: {
-  c: Column; hint: Suggestion; notice?: string; update: (next: Column, notes?: string[]) => void
+function FieldEditor({ c, hint, update, notice, isKey }: {
+  c: Column; isKey?: boolean; hint: Suggestion; notice?: string; update: (next: Column, notes?: string[]) => void
 }) {
   const patch = (values: Partial<Column>) => update({ ...c, ...values })
   const temporal = c.kind === 'date' || c.kind === 'datetime'
@@ -139,7 +160,7 @@ function FieldEditor({ c, hint, update, notice }: {
         const { next, notes } = changeType(c, kind)
         update(next, notes)
       }}>{Object.entries(types).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-      <label className="check"><input aria-label={'Required ' + c.name} type="checkbox" checked={!!c.required}
+      <label className="check"><input aria-label={'Required ' + c.name} type="checkbox" checked={isKey || !!c.required} disabled={isKey}
         onChange={e => patch({ required: e.target.checked })} />Required</label>
       {formats[c.kind] && <label>Format<select aria-label={'Format for ' + c.name} value={c.format ?? ''}
         onChange={e => {
@@ -152,7 +173,7 @@ function FieldEditor({ c, hint, update, notice }: {
         }}>
         {formats[c.kind]!.map(f => <option key={f} value={f}>{f || 'Any text'}</option>)}</select></label>}
     </div>
-    <p className="active-rules"><strong>Active rules</strong> {describe(c)}</p>
+    <p className="active-rules"><strong>Active rules</strong> {describe(c, isKey)}</p>
     {notice && <p role="status" className="rule-change">{notice}</p>}
     <details><summary>Rules for {c.name}</summary>
       <div className="settings">
@@ -221,6 +242,7 @@ function Comparisons({ config, change }: { config: Config; change: (rules: Compa
 
 function Editor({ path, review, started }: { path: string; review: Review; started: () => void }) {
   const [config, setConfig] = useState<Config>(() => review.config ?? {
+    business_key: review.reconciliation ? [] : undefined,
     columns: review.suggestions.map(({name, kind, format}) => ({name, kind, format})), comparisons: [],
   })
   const [token, setToken] = useState(review.config_digest)
@@ -272,6 +294,7 @@ function Editor({ path, review, started }: { path: string; review: Review; start
       <div className="card-heading"><h2 ref={heading} tabIndex={-1}>{editing ? 'Column settings' : 'Review schema'}</h2>
         <span>{config.columns.length} columns</span></div>
       {editing ? <>
+        <Identity config={config} change={business_key => { setConfig({ ...config, business_key }); setError('') }} />
         <div className="schema-help">
           <p>Suggestions use the first {review.sample_size} records. {review.skipped} with a different field count skipped.
             Open Rules for a column to set limits, missing values or categories. Compatible rules follow type changes.</p>
@@ -279,7 +302,7 @@ function Editor({ path, review, started }: { path: string; review: Review; start
             onChange={e => setSearch(e.target.value)} />}
         </div>
         {config.columns.map((c, i) => !c.name.toLowerCase().includes(search.toLowerCase()) ? null :
-          <FieldEditor key={c.name} c={c} hint={review.suggestions[i]!} notice={notices[i]}
+          <FieldEditor key={c.name} isKey={config.business_key?.includes(i)} c={c} hint={review.suggestions[i]!} notice={notices[i]}
             update={(next, notes) => {
               if (notes?.length) setNotices(previous => {
                 const copy = [...previous]

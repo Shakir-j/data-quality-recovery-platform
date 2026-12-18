@@ -72,5 +72,5 @@ export type ImportItem = {
   checkpoint: number; processed: number; rejected: number; attempt: number; error: string | null
 }
 export type ImportDetail = ImportItem & { columns: string[]; preview: string[][]; fingerprint: string; processor?: string; config_digest?: string | null }
-export type ResultRow = { ordinal: number; fields: string[]; outcome: string; empty_cells: number }
+export type ResultRow = { ordinal: number; fields: string[]; outcome: string; empty_cells: number; related_ordinal?: number; related_valid_from?: number }
 export type Page<T> = { items: T[]; total: number }
