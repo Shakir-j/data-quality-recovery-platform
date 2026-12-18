@@ -1,10 +1,10 @@
 # AI-Powered Data Quality and Recovery Platform
 
-**Project status** — Milestones 1–4 are complete and approved. Milestones 5–12 are pending. This repository contains the local application and its verification steps.
+**Project status** — Milestones 1–5 are complete and approved. Milestones 6–12 are pending. This repository contains the local application and its verification steps.
 
-The local React dashboard accepts CSV files in isolated 24-hour workspaces. FastAPI stores the source in PostgreSQL 18. A separate worker checks structure and user-confirmed validation rules, then resumes from committed progress after an interruption. Review quarantined records, inspect rule failures and download separate datasets and a findings report.
+The local React dashboard accepts CSV files in isolated 24-hour workspaces. FastAPI stores the source in PostgreSQL 18. A separate worker checks structure and user-confirmed validation rules, then resumes from committed progress after an interruption. Review rule failures, compare duplicates and conflicts with the first accepted record and download datasets and reports.
 
-A valid record passes only the selected checks. Historical structural imports keep their original outcomes and CSV export. Duplicate detection, corrections, JSON intake, machine learning and public deployment remain planned.
+A record that passes validation can still be a duplicate or conflict. Historical structural and validation imports keep their original outcomes and export options. Corrections, JSON intake, machine learning and public deployment remain planned.
 
 [Design and integrity rules](docs/design.md) · [Engineering log and milestones](docs/engineering.md)
 
@@ -34,9 +34,22 @@ The named volume is retained. Ctrl+C in the foreground runner stops the web serv
 
 1. Open the dashboard. Select **New import** and drop or choose [orders-100.csv](data/samples/orders-100.csv). The synthetic data includes quoted commas, quotes, blank values, padded IDs and a multiline note.
 2. Choose **Upload & preview**. Expect eight preview rows, 100 logical data records and eight columns. The first ID is `000001`. Reload or open the draft from history to verify it is already saved.
-3. Keep the suggestions, choose **Save & review schema** and check the column types. **Edit schema** returns to the draft. Choose **Confirm & start processing** to freeze the settings. Expect 100 valid records and zero findings. Small jobs may finish before the first poll.
-4. Page through the results and choose **Valid CSV**. All cells are quoted. Formula-like prefixes get an apostrophe, including in headers. Raw values stay unchanged in storage. Import identifier columns as text to avoid spreadsheet conversion.
+3. Keep the suggestions, choose **Save & review schema** and check the column types. **Edit schema** returns to the draft. Choose **Confirm & start processing** to freeze the settings. Expect 100 accepted records and zero findings. Small jobs may finish before the first poll.
+4. Page through the results and choose **Accepted CSV**. All cells are quoted. Formula-like prefixes get an apostrophe, including in headers. Raw values stay unchanged in storage. Import identifier columns as text to avoid spreadsheet conversion.
 5. Reload to confirm history persists. A separate private browser session should see its own empty workspace. Ending a session revokes access. Temporary data stays in the local database after expiry pending the retention milestone.
+
+## Reproduce the reconciliation demo
+
+A **required field** must contain a value. A **business key** determines which rows describe the same entity. Every key component is mandatory. In this demo all three fields are required, but only `order_id` identifies an order. A changed customer or amount under that ID creates a conflict.
+
+1. Choose **New import**, select [reconciliation-demo.csv](data/samples/reconciliation-demo.csv) and choose **Upload & preview**. Set all three columns to required. Keep **order_id** and **customer** as String and **amount** as Decimal. Under **Rules for amount**, set **Minimum** to `0` and enable **Exclusive minimum**.
+2. Select **Choose business key columns** and select only **order_id**. Multiple selected columns form one composite key. A missing component fails validation. Save, review the identity policy and confirm processing.
+3. Expect 12 rows and two findings. Ten rows pass validation (83.33%). Five are accepted (41.67%), three duplicates (25%), two conflicts (16.67%) and two invalid (16.67%). Percentages are rounded independently.
+4. Filter the records and inspect the references. Accepted rows are 1, 2, 6, 8 and 10. Duplicates point from 3 to 1, 7 to 2 and 11 to 10. The original strings `700.0` and `700.00` compare equally. Conflicts change amount on 4 versus 1 and customer on 9 versus 6. Follow the link to the accepted record. Invalid row 5 has a negative amount and row 12 lacks a customer. Row 5 cannot block row 8.
+5. Open **Results & export** to revisit completed imports. Compare the four CSV files with the filters. **Reconciliation JSON** includes every original row and direct references. **Findings JSON** covers invalid records. Use JSON to recover original strings when CSV formula protection adds an apostrophe.
+6. Upload a fresh copy with the same validation rules and leave full-record matching selected. Expect 7 accepted (58.33%), 3 duplicates, 0 conflicts and 2 invalid. Rows 4 and 9 now qualify for acceptance. The prior import does not participate.
+
+[Focused test fixtures](backend/tests/test_reconciliation.py) cover composite boundaries, missing components, multiple issues, forced hash collisions and matches across processing groups.
 
 ## Reproduce the validation demo
 
@@ -57,13 +70,13 @@ To reproduce the type-change check, search for **quantity**. Leave the suggested
 
 Use **Add comparison** twice in this order. Set target **end** to **≥** operand **start**, then target **total** to **Equals sum of** operands **subtotal** and **tax**. Save, review, confirm and start. To change frozen settings, upload a fresh copy.
 
-Expect **10 records, 2 valid, 8 invalid, 11 findings, 20% pass**. The first field is an identifier. Record numbers count logical data rows after the header, including the multiline first row.
+Expect **10 records, 2 accepted, 8 invalid, 11 findings, 20% pass**. The first field is an identifier. Record numbers count logical data rows after the header, including the multiline first row.
 
 For a control run, upload a fresh copy with the same settings except for a blank quantity minimum. Expect 10 findings and two on record 2. Its other errors keep the pass rate at 20%. Existing frozen imports retain the rules originally confirmed.
 
 | Record | Expected evidence |
 |---|---|
-| 1, 10 | Valid. Padded IDs, quoted multiline text and exact 0.10 + 0.20 = 0.30 survive. |
+| 1, 10 | Accepted. Padded IDs, quoted multiline text and exact 0.10 + 0.20 = 0.30 survive. |
 | 2 | REQUIRED on customer, MINIMUM on quantity and INVALID_DATE on start (February 30). |
 | 3, 4 | INVALID_INTEGER on quantity (1.5), then INVALID_DECIMAL on price (free). |
 | 5 | SCALE on price (4.125) and NOT_ALLOWED on status (Pending). |
@@ -71,9 +84,9 @@ For a control run, upload a fresh copy with the same settings except for a blank
 | 7, 8 | GE fails for end before start, then SUM fails for 6.00 instead of 5.50. |
 | 9 | WIDTH only. The final field is absent. |
 
-Inspect record 2 under **Invalid only**. Filter findings by the start date format error for records 2 and 6. The column profile shows three affected start dates including the comparison. **Valid CSV** contains IDs 0001 and 0010. **Invalid CSV** contains records 2–9 in source order, including the short row. CSV protects `-1` and `=2+2` with an apostrophe. **Findings JSON** contains eight original records with 11 rule references, unescaped field values after JSON decoding, and the summary dictionary. Treat these downloads as sensitive.
+Inspect record 2 under **Invalid only**. Filter findings by the start date format error for records 2 and 6. The column profile shows three affected start dates including the comparison. **Accepted CSV** contains IDs 0001 and 0010. **Invalid CSV** contains records 2–9 in source order, including the short row. CSV protects `-1` and `=2+2` with an apostrophe. **Findings JSON** contains eight original records with 11 rule references, unescaped field values after JSON decoding, and the summary dictionary. Treat these downloads as sensitive.
 
-Repeat with [validation-clean.csv](data/samples/validation-clean.csv) and the same rules. Expect 2 valid records, 100% pass, a header-only invalid CSV and an empty report records array. The hand-written expectations in [the integration tests](backend/tests/test_schema_api.py) also cover the orders sample.
+Repeat with [validation-clean.csv](data/samples/validation-clean.csv) and the same rules. Expect 2 accepted records, 100% pass, a header-only invalid CSV and an empty report records array. The hand-written expectations in [the integration tests](backend/tests/test_schema_api.py) also cover the orders sample.
 
 ## Input contract and limits
 
@@ -92,16 +105,18 @@ The browser supplies the displayed `workspace_id` on history, upload and session
 | Under `/api/v1/imports` | Purpose |
 |---|---|
 | POST collection with `?filename=orders.csv` | Raw `text/csv` body and UUID `Idempotency-Key`. Returns the saved preview. After file name, type and size checks, a saved key with different bytes or filename returns 409 before CSV parsing. |
-| GET collection | History in descending creation order. Use `limit` and `offset` for pages of up to 50 items. |
+| GET collection | History in descending creation order. Add `completed_only=true` for results. Use `limit` and `offset` for pages of up to 50 items. |
 | GET `/{id}` | File metadata, preview, SHA-256, job status, attempt and committed counts. |
 | GET `/{id}/schema` | Draft sample, suggestions and reasons, saved config, digest and frozen flag. Frozen responses omit suggestions. |
 | PUT `/{id}/schema` | JSON with `config_digest` (explicit null on first save) and `config`. Returns expanded settings and their digest. Limit 128 KiB and 10 seconds. |
 | POST `/{id}/start?config_digest=…` | Freeze the reviewed digest. A repeat returns the same job (202). Historical drafts omit the digest. |
-| GET `/{id}/summary` | Completed validation counts, pass percentage, per-column arrays and rule dictionary. |
-| GET `/{id}/results` | Completed rows. Optional `outcome=valid` or `outcome=invalid`. Historical clients retain `rejected_only=true`. |
-| GET `/{id}/results/{ordinal}` | One-based record, original fields, outcome and issue explanations. |
+| GET `/{id}/summary` | Validation and reconciliation counts and percentages, per-column arrays and rule dictionary. |
+| GET `/{id}/results` | Completed rows. Filter `outcome` by `accepted`, `duplicate`, `conflict` or `invalid`. Historical validation uses `valid` or `invalid`. Older clients retain `rejected_only=true`. |
+| GET `/{id}/results/{ordinal}` | One-based record, original fields, outcome and issues. Matches include `original`, `related_ordinal`, `related_valid_from`, `reason` and zero-based `differences`. |
 | GET `/{id}/findings` | Invalid records with issue IDs. Filter by one observed ID using e.g. `rule=c4.INVALID_DATE`. The filtered response shows just that issue. |
-| GET `/{id}/export` | Use `kind=valid` (default), `kind=invalid` or `kind=findings`. Historical imports omit kind for processed CSV. |
+| GET `/{id}/export` | Use `kind` of `accepted` (default), `duplicate`, `conflict`, `invalid`, `findings` or `reconciliation`. Earlier validation supports `valid` (default), `invalid` and `findings`. Omit kind for historical structural CSV. |
+
+For new drafts `config.business_key` contains zero-based column indices. Omit it or send `[]` for full-row matching, `[0]` for the first column or `[0,1]` for a composite. The summary counts `valid` as all validation passes, including duplicates and conflicts. See [reconciliation](docs/design.md#reconciliation) for the accounting rules.
 
 A first save for a one-column file could send `{"config_digest":null,"config":{"columns":[{"name":"quantity","kind":"integer","minimum":"1"}],"comparisons":[]}}`. Use header order and zero-based column indices in comparisons, e.g. `{"op":"ge","columns":[5,4]}` for the validation sample. See [rule semantics and limits](docs/design.md#validation-contract).
 
@@ -164,4 +179,4 @@ npm.cmd ci --prefix $web --ignore-scripts --engine-strict --strict-peer-deps --n
 if ($LASTEXITCODE) { throw 'Frontend setup failed' }
 ```
 
-Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0003_validation`, synchronize frontend sources and start the services. Follow [the validation demo](#reproduce-the-validation-demo) to check the complete workflow.
+Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0004_reconciliation`, synchronize frontend sources and start the services. Follow [the validation demo](#reproduce-the-validation-demo) to check the complete workflow.

@@ -1,6 +1,6 @@
 # Approved product and engineering decisions
 
-Milestones 1–4 are complete and approved. The local application provides session-isolated CSV drafts, durable processing jobs, checkpoint recovery, schema review, validation, quarantine and export alongside the dashboard and health checks. See [the engineering log](engineering.md) for verification results. Milestones 5–12 are pending, including duplicate reconciliation, corrections and machine learning.
+Milestones 1–5 are complete and approved. The local application provides session-isolated CSV drafts, durable processing jobs, checkpoint recovery, schema review, validation, quarantine, reconciliation and export alongside the dashboard and health checks. See [the engineering log](engineering.md) for verification results. Milestones 6–12, including corrections and machine learning, remain planned.
 
 ## Planned scope
 
@@ -39,7 +39,7 @@ The server rejects unsupported combinations, reversed or empty bounds, duplicate
 
 **Editing.** A type change retains required status, trim and missing markers. Integer and Decimal share exact whole-number boundaries and their inclusive or exclusive flags. Integer conversion strips only an all-zero fractional suffix and reports the notation change. Fractional limits are removed with an explanation, never rounded. Incompatible type-specific options are reported beside the column and during the same review session. Changing a date format clears its bounds with a warning to avoid reinterpreting ambiguous dates. Comparisons remain editable and incompatible ones block saving. Review the displayed saved configuration before starting. Notices are transient.
 
-**Confirmation.** A draft saves expanded settings in `import_configs`. SHA-256 covers compact sorted-key JSON of the parser contract and configuration including ordered columns, markers, rules and normalization. An update compares the current digest or explicit null under the workspace lock. The start transaction checks the submitted digest and binds it to the only job. The foreign key and triggers protect that binding. New rules require another import. The parser settings fingerprint and processor compatibility check protect replay separately. Historical `structure-v1` jobs have a null config digest and retain processed/wrong_width outcomes. New imports use `validation-v1`. Never change the meaning of a frozen rule ID without a compatible processor or migration.
+**Confirmation.** A draft saves expanded settings in `import_configs`. SHA-256 covers compact sorted-key JSON of the parser contract and configuration including ordered columns, markers, rules and normalization. An update compares the current digest or explicit null under the workspace lock. The start transaction checks the submitted digest and binds it to the only job. The foreign key and triggers protect that binding. New rules require another import. The parser settings fingerprint and processor compatibility check protect replay separately. Historical `structure-v1` jobs have a null config digest and retain processed/wrong_width outcomes. Historical `validation-v1` keeps its valid/invalid split and digest. New imports use `reconciliation-v1`. Never change the meaning of a frozen rule ID without a compatible processor or migration.
 
 **Publication.** On each claim verify immutable bytes, parser settings, header and frozen configuration. Replay logical records through the checkpoint. Publish at most 250 records, their issue arrays, profile changes, counters and checkpoint in one transaction guarded by workspace, attempt, lease and expected checkpoint. Lease expiry after 15 seconds permits another claim, with five attempts maximum. A lost owner cannot advance progress. Interrupted groups roll back. Completed groups stay visible to recovery. Only complete jobs expose results and downloads.
 
@@ -47,7 +47,36 @@ The server rejects unsupported combinations, reversed or empty bounds, duplicate
 
 **Storage and bounds.** Alembic `0003_validation` adds the configuration, nullable job digest and profile, version outcomes and the findings relation. Foreign keys bind each array to its import, workspace and record version. The outcome index supports ordered filters. A PostgreSQL GIN index supports issue membership. One key such as `c2.MINIMUM` or `x1.SUM` points into the summary dictionary by zero-based column or comparison index. Joined pages avoid a query per record. The dictionary is reconstructed from the frozen schema. The [API and example](../README.md#csv-api) explain how to resolve the keys.
 
-One field can fail at most three checks together, such as range, precision and scale. A conservative ceiling is 64 × 3 + 8 = 200 IDs per row, 50,000 per group and two million per 10,000-row file. The database rejects oversized arrays. No failures are dropped. A findings page holds at most 50 rows. Downloads read batches and buffer one complete response for count verification, so large concurrent downloads can multiply memory use. The JSON report retains raw invalid values, CSV applies spreadsheet protection and a short invalid row stays short. Storage growth and expired data need retention controls before public use.
+One field can fail at most three checks together, such as range, precision and scale. A conservative ceiling is 64 × 3 + 8 = 200 IDs per row, 50,000 per group and two million per 10,000-row file. The database rejects oversized arrays. No failures are dropped. A findings page holds at most 50 rows. Downloads read batches and buffer one complete response for count verification, so large concurrent downloads can multiply memory use. The findings report retains raw invalid values, CSV applies spreadsheet protection and a short invalid row stays short. Storage growth and expired data need retention controls before public use.
+
+## Reconciliation
+
+Required fields enforce presence. Only selected key columns determine business identity. A required non-key field still participates in full-row equality. With no key, two valid rows must match across every typed field to count as duplicates.
+
+**Identity.** A workspace submission key makes an upload retry safe. Import ID and one-based logical ordinal identify the source record. The optional business key identifies an entity inside that import alone. The expanded configuration includes an ordered array of distinct column indices, empty for full-record matching. This array participates in the digest, stale-save check and freeze. Historical configurations omit the field from stored JSON to preserve existing digests.
+
+**Exact comparison.** Keep original cells. Apply only confirmed trimming, then map empty strings and configured missing markers to null. A missing key component gives one MISSING_KEY finding even if also required. Wrong-width rows retain WIDTH alone. For valid rows, tag each scalar by type. Keep strings exact, including case and leading zeros. Allowed-value case settings affect validation only. Compare parsed Booleans, ISO dates and timestamps, and exact numeric text with fractional trailing zeros removed and signed zero represented by zero. There is no floating-point conversion or rounding. Serialize the typed key tuple as a UTF-8 JSON array, preserving field boundaries. In full-record mode the tuple covers all columns.
+
+**Selection.** The [matcher](../backend/app/reconciliation.py) excludes invalid rows first. For each group of at most 250, collect requested keys and SHA-256 fingerprints. After the first group, issue at most one streamed SELECT for those fingerprints, scoped to the workspace, import, revision 1 and committed ordinals. In ascending ordinal order retain just the first accepted row for each requested **exact** key. Even a fingerprint collision must pass this equality check. Walk the new rows in order, using the same map for earlier rows in this group.
+
+| Condition in order | Outcome | Reference |
+|---|---|---|
+| Any finding | invalid | None |
+| Equal key and entire typed row | duplicate | First accepted, EXACT_MATCH |
+| Equal business key but different typed row | conflict | First accepted, KEY_CONFLICT |
+| Otherwise | accepted | None, insert into map |
+
+A second copy of a conflict still differs from its accepted reference. It remains a conflict. Full-record matching cannot produce conflicts. For inspection, recompute differing column indices from the frozen schema and original cells. The four CSV exports retain source order and spreadsheet protection. Reconciliation JSON contains original values, outcomes, version numbers, reasons and direct links. The findings report remains independent.
+
+**Durability.** Migration `0004_reconciliation` adds a partial B-tree on (import_id, match_hash) for accepted rows, a 32-byte fingerprint on each validation pass for new imports, link columns and two job counters. A composite foreign key targets (import_id, ordinal, valid_from, outcome). Checks require an earlier ordinal, the same revision and an accepted target for duplicates and conflicts, with absent links otherwise. Existing import/workspace constraints enforce tenant consistency. This prevents chains, cycles and ineligible targets. The worker determines semantic equality. Correction revisions need a separate design review before these constraints change.
+
+**Accounting and replay.** Under the existing workspace, lease, attempt and checkpoint checks, one transaction publishes rows, hashes, references, findings, profile, counters and progress. A failed group leaves the prior checkpoint intact. A retry rebuilds its map from durable accepted rows after checking source and settings. A process-local set alone would lose cross-group state after restart and cannot supply original versions for comparison.
+
+- Checkpoint = processed + rejected. At completion it equals the total.
+- Processed = validation passes = accepted + duplicates + conflicts. The database bounds the two nonnegative counters by processed. Accepted is derived by subtraction.
+- Rejected = invalid. Count all distinct rule failures separately. Pass and each outcome percentage use total records as denominator, rounded independently to two decimals.
+
+**Cost.** For N rows, group size B, row width W in bytes and C returned candidates across all groups, expected application work is O((N + C) × W) with average constant-time dictionary probes after hashing. The matcher uses O(B × W) memory plus the existing bounded input. Exports separately buffer a response. PostgreSQL may use logarithmic B-tree probes per distinct fingerprint plus row retrieval and sorting, or choose a scan. Extreme collisions can return all earlier accepted rows per group, O(N²/B) candidate rows. Streaming bounds retained memory and exact comparison prevents false matches. See [measured behavior](engineering.md#milestone-5--reconciliation).
 
 ## Correctness rules for the full design
 

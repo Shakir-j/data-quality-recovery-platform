@@ -17,11 +17,62 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-Milestones 1–4 are complete and approved. Milestones 5–12 are pending. A local 100,000-record run remains a future measurement target beyond the current input cap.
+Milestones 1–5 are complete and approved. Milestones 6–12 are pending. A local 100,000-record run remains a future measurement target beyond the current input cap.
 
 ### Version-control checkpoints
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
+
+## Milestone 5 · Reconciliation
+
+**Independent acceptance.** The manual browser review confirmed 12 rows, 10 validation passes (83.33%), 5 accepted, 3 duplicates, 2 conflicts, 2 invalid and 2 findings. All three fields were required. Only `order_id` formed the business key. The review also confirmed Decimal equivalence for `700.0` and `700.00`, duplicate references and highlighted differences in conflict comparisons.
+
+See the [design](design.md#reconciliation) and [manual demo](../README.md#reproduce-the-reconciliation-demo). New CSV imports have exact matching within one import. The 4 MiB, 10,000-record, 64-column and 250-row group limits are unchanged.
+
+### Decisions and defects
+
+- **False matches and restart safety.** Concatenation makes (ab, c) indistinguishable from (a, bc). A set of digests can also misclassify collisions, loses state after restart and cannot explain a decision. Typed tuples and JSON field boundaries prevent ambiguity. PostgreSQL narrows prior candidates by SHA-256, then the worker checks exact tuples and retains the earliest accepted version. Constant-hash tests within and across groups protect this behavior. Interview lesson — a lookup index and equality serve different purposes.
+- **Historical compatibility.** Nullable link fields initially changed result payloads. Omit absent links and keep regression assertions on the older processors. Storing an empty key on old definitions would also change frozen digests. Preserve absence for historical configurations and use an explicit empty array for new full-record matching. Test old jobs alongside new jobs when adding any schema field. A prior validation pass remains a pass, even where a new import would classify a duplicate.
+- **Key requirements.** Checking only the required checkbox overlooked an optional Boolean selected as a mandatory key with both 0 and 1 marked missing. Validate effective requirements on save. A missing component yields MISSING_KEY once. The regression tests cover incompatible markers, key changes, stale tokens and upload replay. Treat identity as part of the data contract.
+- **Partial publication.** Separate writes could advance the checkpoint without links or findings. Publish the entire group under the existing ownership and expiry guards. A 550-row test interrupted at 250, rejected a stale attempt and injected a database failure on findings in group two. Only 250 versions remained and duplicate, conflict and invalid counters were zero. Replay produced 100 findings. Four CSVs were byte-identical to uninterrupted processing and both JSON reports matched after excluding only import ID. Keep this failure injection when changing transaction boundaries.
+- **Interpreting metrics.** Validation and acceptance measure different questions. Ten demo rows passed the rules, five entered the accepted dataset. Using the validation pass count as a training set size could double-count repeated observations. Retain raw rows and explain exclusions before any later analysis.
+
+### Verification
+
+Migration from `0003_validation` to `0004_reconciliation` preserved 17 imports, 16 completed jobs and 12,656 historic versions. The ordered checksum of original fields and outcomes stayed unchanged through the two demonstration imports. Alembic found no drift. A composite foreign key and checks rejected invalid, duplicate, conflict, self and wrong-revision targets.
+
+103 backend and 33 frontend tests passed (136 total, previous baseline 121). This included relationships from 251 to 1, 251 to 250 and 10,000 to 1 in separate fixtures. TypeScript, source mirror checks, Vite build, offline Python lock and dependency checks and the npm dependency tree passed. The [fixtures](../backend/tests/test_reconciliation.py) include Unicode, multiline text, composite keys, repeated conflicts, missing components and multiple failures.
+
+Live desktop runs in accepted / duplicate / conflict / invalid order gave 5 / 3 / 2 / 2 with the order ID key and 7 / 3 / 0 / 2 without a key. Inspected differences, direct navigation, invalid findings, history after reload and both historical result formats. A 390 × 844 browser viewport showed the conflict comparison and invalid row without page overflow. Four downloaded CSVs, the findings report and both reconciliation reports agreed with source rows, references and expected outcomes. CSV protection prefixed the negative amount with an apostrophe. JSON retained the original. A spacing fix in the download note was followed by another frontend test and build pass.
+
+### Local measurements
+
+With the project database running, execute the optional [harness](../backend/check_reconciliation.py) from the repository root.
+
+```powershell
+python -B -c "import dev; dev.run(dev.PYTHON, '-m', 'check_reconciliation', cwd=dev.BACKEND, env=dev.backend_env())"
+```
+
+One trial per case on local PostgreSQL 18, using a fresh migrated schema inside a rolled-back transaction. The client and worker shared a Python process. Each row had a String ID key, name and positive Decimal rule. Mostly unique repeats row 1 at the end. Duplicate-heavy and conflict-heavy use ten accepted keys then repeats or changed amounts. Mixed has equal quarters of all four outcomes. All 12 expected count vectors matched.
+
+| Rows | Shape | Setup s | Worker s | Python CPU s | Growth bytes | Candidate SELECTs |
+|---:|---|---:|---:|---:|---:|---:|
+| 100 | Mostly unique | 0.139 | 0.068 | 0.062 | 188416 | 0 |
+| 100 | Duplicates | 0.141 | 0.051 | 0.031 | 188416 | 0 |
+| 100 | Conflicts | 0.128 | 0.065 | 0.031 | 188416 | 0 |
+| 100 | Mixed | 0.120 | 0.069 | 0.047 | 212992 | 0 |
+| 1000 | Mostly unique | 0.135 | 0.370 | 0.281 | 581632 | 3 |
+| 1000 | Duplicates | 0.076 | 0.213 | 0.109 | 491520 | 3 |
+| 1000 | Conflicts | 0.078 | 0.249 | 0.219 | 507904 | 3 |
+| 1000 | Mixed | 0.091 | 0.250 | 0.203 | 630784 | 3 |
+| 10000 | Mostly unique | 0.103 | 2.644 | 1.938 | 4349952 | 39 |
+| 10000 | Duplicates | 0.130 | 2.952 | 2.031 | 3284992 | 39 |
+| 10000 | Conflicts | 0.124 | 2.889 | 2.125 | 3358720 | 39 |
+| 10000 | Mixed | 0.141 | 3.279 | 2.500 | 4284416 | 39 |
+
+Setup includes upload, configuration and start. Worker wall time covers claim and processing, excluding browser and polling. CPU excludes PostgreSQL. Growth measures schema table sizes including indexes and TOAST through processing, excluding WAL. An external Windows working-set sample across the harness measured 110.4 MiB initially and 128.4 MiB peak. A separate post-run database container sample was 77.2 MiB and 5.77% CPU. These are local observations with narrow rows and transaction savepoints. They cannot predict production latency or peak concurrent memory.
+
+After ANALYZE on the 10,000-row mostly unique case, a selective single-hash probe used `ix_accepted_match` (0.021 ms, four buffer hits). The planner may choose differently for a batch. At 40 groups only 39 candidate queries were needed. The first group starts empty. Factoring in the existing limits, streaming protects memory even if an unusually broad lookup increases database work.
 
 ## Milestone 4 · Schema and validation
 
