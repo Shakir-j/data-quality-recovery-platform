@@ -1,0 +1,4 @@
+id,customer,quantity,price,start,end,status,subtotal,tax,total,notes
+0001,Client A,2,4.50,2026-01-01,2026-01-02,Open,9.00,0.90,9.90,"Réserve, ""blue""
+Next shelf"
+0010,Client J,1,0.10,2026-02-28,2026-02-28,Closed,0.10,0.20,0.30,

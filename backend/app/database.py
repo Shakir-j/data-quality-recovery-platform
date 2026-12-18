@@ -2,7 +2,7 @@ import sqlalchemy as sa
 
 from .config import Settings
 
-HEAD = "0002_csv"
+HEAD = "0003_validation"
 metadata = sa.MetaData()
 workspaces = sa.Table(
     "workspaces", metadata,
@@ -64,6 +64,16 @@ receipts = sa.Table(
     import_ref(),
 )
 
+configs = sa.Table(
+    "import_configs", metadata,
+    sa.Column("workspace_id", sa.Uuid, nullable=False),
+    sa.Column("import_id", sa.Uuid, primary_key=True),
+    sa.Column("config_digest", sa.String(64), nullable=False),
+    sa.Column("definition", sa.JSON, nullable=False),
+    sa.UniqueConstraint("import_id", "config_digest", name="uq_import_digest"),
+    import_ref(),
+)
+
 jobs = sa.Table(
     "jobs", metadata,
     sa.Column("workspace_id", sa.Uuid, nullable=False),
@@ -75,6 +85,11 @@ jobs = sa.Table(
     sa.Column("attempt", sa.Integer, nullable=False, server_default="0"),
     sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     sa.Column("error", sa.Text),
+    sa.Column("config_digest", sa.String(64)),
+    sa.Column("profile", sa.JSON),
+    sa.ForeignKeyConstraint(["import_id", "config_digest"],
+                            ["import_configs.import_id", "import_configs.config_digest"],
+                            name="fk_frozen_config"),
     sa.CheckConstraint("status IN ('queued','running','interrupted','completed','failed')",
                        name="job_state"),
     sa.CheckConstraint("checkpoint = processed + rejected AND processed >= 0 AND rejected >= 0",
@@ -93,8 +108,24 @@ versions = sa.Table(
     sa.Column("outcome", sa.String(16), nullable=False),
     sa.Column("empty_cells", sa.Integer, nullable=False),
     sa.CheckConstraint("ordinal > 0 AND valid_from = 1 AND empty_cells >= 0", name="initial_record"),
-    sa.CheckConstraint("outcome IN ('processed','wrong_width')", name="structure_outcome"),
+    sa.CheckConstraint("outcome IN ('processed','wrong_width','valid','invalid')", name="structure_outcome"),
+    sa.Index("ix_record_outcome", "import_id", "outcome", "ordinal"),
     import_ref(),
+)
+
+findings = sa.Table(
+    "findings", metadata,
+    sa.Column("workspace_id", sa.Uuid, nullable=False),
+    sa.Column("import_id", sa.Uuid, primary_key=True),
+    sa.Column("ordinal", sa.Integer, primary_key=True),
+    sa.Column("valid_from", sa.Integer, primary_key=True),
+    sa.Column("keys", sa.ARRAY(sa.Text), nullable=False),
+    sa.CheckConstraint("cardinality(keys) BETWEEN 1 AND 200", name="bounded_findings"),
+    sa.ForeignKeyConstraint(["import_id", "ordinal", "valid_from"],
+                            ["record_versions.import_id", "record_versions.ordinal",
+                             "record_versions.valid_from"]),
+    import_ref(),
+    sa.Index("ix_finding_keys", "keys", postgresql_using="gin"),
 )
 
 

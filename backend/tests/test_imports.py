@@ -18,6 +18,14 @@ URL = "/api/v1/imports"
 CSV = b'\xef\xbb\xbfid,description\r\n001,"x,y"\r\n002,"line\r\nbreak"\r\n003,\r\n004\r\n005,=2+2\r\n'
 
 
+@pytest.fixture(autouse=True)
+def legacy_uploads(monkeypatch):
+    # Recreate the immutable settings of pre-migration drafts for the original regression suite.
+    from app import imports as routes
+    from app.csv_input import SETTINGS
+    monkeypatch.setattr(routes, "UPLOAD_SETTINGS", SETTINGS)
+
+
 def upload(client, data=CSV, key=None, name="test.csv"):
     return client.post(URL, params={"filename": name}, content=data, headers={
         "Content-Type": "text/csv", "Idempotency-Key": str(key or uuid4())})

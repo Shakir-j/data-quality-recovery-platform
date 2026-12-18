@@ -9,8 +9,9 @@ from sqlalchemy.orm import sessionmaker
 
 from .config import Settings
 from .csv_input import GROUP, SETTINGS, InvalidCSV, digest, records, settings_digest
-from .database import chunks, imports, jobs, make_engine, versions, workspaces
+from .database import chunks, configs, findings, imports, jobs, make_engine, versions, workspaces
 from .job_state import stale
+from .validation import Schema, VALIDATION, Validator
 
 MAX_ATTEMPTS = 5
 
@@ -57,22 +58,42 @@ def prepare(rows, job, start, width):
             for i, (row, (size, empty)) in enumerate(zip(rows, metrics.iter_rows(), strict=True), 1)]
 
 
-def publish(factory, job, checkpoint, group, final):
+def merge_profile(previous, delta):
+    if not previous:
+        return delta
+    for name in ("missing", "invalid_by_column"):
+        delta[name] = [a + b for a, b in zip(previous[name], delta[name], strict=True)]
+    for key, count in previous["counts"].items():
+        delta["counts"][key] = delta["counts"].get(key, 0) + count
+    return delta
+
+
+def publish(factory, job, checkpoint, group, final, validation=None):
     with factory.begin() as db:
         # Acquire the workspace before the job, including at the final commit.
         ws = db.scalar(sa.select(workspaces.c.id).where(
             workspaces.c.id == job.workspace_id, workspaces.c.status == "active",
             workspaces.c.expires_at > sa.func.clock_timestamp()).with_for_update())
         condition = owned(job, checkpoint)
-        if not ws or not db.scalar(sa.select(jobs.c.import_id).where(condition).with_for_update()):
+        current = db.execute(sa.select(jobs.c.profile, jobs.c.config_digest)
+                             .where(condition).with_for_update()).first() if ws else None
+        if not current or current.config_digest != job.config_digest:
             return False
+        if bool(job.config_digest) != (validation is not None):
+            raise InvalidCSV("Missing validation configuration.")
         db.execute(versions.insert(), group)
-        bad = sum(row["outcome"] == "wrong_width" for row in group)
+        changes = {}
+        if validation is not None:
+            issues, delta = validation
+            if issues:
+                db.execute(findings.insert(), issues)
+            changes["profile"] = merge_profile(current.profile, delta)
+        bad = sum(row["outcome"] in ("wrong_width", "invalid") for row in group)
         # The row lock prevents revocation, but time can still cross expiry during the insert.
         updated = db.execute(jobs.update().where(condition, sa.exists().where(active())).values(
             checkpoint=checkpoint + len(group), processed=jobs.c.processed + len(group) - bad,
             rejected=jobs.c.rejected + bad, status="completed" if final else "running",
-            updated_at=sa.func.clock_timestamp()))
+            updated_at=sa.func.clock_timestamp(), **changes))
         if updated.rowcount != 1:
             db.rollback()
             return False
@@ -86,12 +107,25 @@ def process(factory, job, after_commit=None):
             item = db.execute(sa.select(imports).where(
                 imports.c.id == job.import_id, imports.c.workspace_id == job.workspace_id
             )).mappings().one()
+            schema = None
+            if job.config_digest:
+                definition = db.scalar(sa.select(configs.c.definition).where(
+                    configs.c.import_id == item.id, configs.c.workspace_id == item.workspace_id,
+                    configs.c.config_digest == job.config_digest))
+                try:
+                    schema = Schema.model_validate(definition)
+                except ValueError:
+                    raise InvalidCSV("Frozen validation settings are unavailable.") from None
+                if schema.fingerprint() != job.config_digest or [c.name for c in schema.columns] != item.columns:
+                    raise InvalidCSV("Frozen validation settings changed.")
             raw = b"".join(db.scalars(sa.select(chunks.c.payload).where(
                 chunks.c.import_id == item.id, chunks.c.workspace_id == item.workspace_id
             ).order_by(chunks.c.sequence)))
         if (len(raw) != item.byte_count or digest(raw) != item.fingerprint
-                or settings_digest(item.settings) != item.settings_digest or item.settings != SETTINGS):
+                or settings_digest(item.settings) != item.settings_digest
+                or item.settings != (VALIDATION if schema else SETTINGS)):
             raise InvalidCSV("Source or processing settings changed. Upload the original file again.")
+        validator = Validator(schema) if schema else None
         reader = records(raw)
         if next(reader) != item.columns:
             raise InvalidCSV("Header verification failed.")
@@ -104,7 +138,8 @@ def process(factory, job, after_commit=None):
             if end > item.total or (final and next(reader, None) is not None):
                 raise InvalidCSV("Record count changed during processing.")
             group = prepare(rows, job, checkpoint, len(item.columns))
-            if not publish(factory, job, checkpoint, group, final):
+            validation = validator.group(group) if validator else None
+            if not publish(factory, job, checkpoint, group, final, validation):
                 return
             checkpoint = end
             if after_commit:

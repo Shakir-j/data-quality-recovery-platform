@@ -1,25 +1,29 @@
 """Workspace-scoped CSV drafts, processing and completed results."""
 import asyncio
 import csv
+import json
+from typing import Literal
 from datetime import datetime
-from io import StringIO
+from io import BytesIO, StringIO
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Header, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError, model_validator
 import sqlalchemy as sa
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from .csv_input import (CHUNK, MAX_BYTES, SETTINGS, InvalidCSV, check_name, digest,
                         inspect_csv, settings_digest, spreadsheet_cell)
-from .database import chunks, imports, jobs, receipts, versions, workspaces
+from .database import chunks, configs, findings, imports, jobs, receipts, versions, workspaces
 from .sessions import identity
 from .job_state import stale
+from .validation import Schema, Strict, VALIDATION, Validator, infer
 
 router = APIRouter(prefix="/imports", tags=["CSV imports"])
 MAX_IMPORTS = 20
+UPLOAD_SETTINGS = VALIDATION
 
 
 class Summary(BaseModel):
@@ -40,6 +44,8 @@ class Detail(Summary):
     columns: list[str]
     preview: list[list[str]]
     fingerprint: str
+    processor: str
+    config_digest: str | None
 
 
 class History(BaseModel):
@@ -78,7 +84,8 @@ def select_imports(workspace, detailed=False):
     columns += [sa.func.coalesce(jobs.c[key], 0).label(key)
                 for key in ("checkpoint", "processed", "rejected", "attempt")]
     if detailed:
-        columns.extend([imports.c.columns, imports.c.preview, imports.c.fingerprint])
+        columns.extend([imports.c.columns, imports.c.preview, imports.c.fingerprint,
+                        imports.c.settings["processor"].as_string().label("processor"), jobs.c.config_digest])
     return (sa.select(*columns).select_from(imports.outerjoin(jobs))
             .where(imports.c.workspace_id == workspace))
 
@@ -128,7 +135,7 @@ def store(request, data, filename, key, expected):
         db.execute(imports.insert().values(
             id=import_id, workspace_id=workspace, filename=filename, byte_count=len(data),
             fingerprint=fingerprint, total=total, columns=columns, preview=preview,
-            settings=SETTINGS, settings_digest=settings_digest(SETTINGS)))
+            settings=UPLOAD_SETTINGS, settings_digest=settings_digest(UPLOAD_SETTINGS)))
         db.execute(chunks.insert(), [
             dict(workspace_id=workspace, import_id=import_id, sequence=i // CHUNK,
                  payload=data[i:i + CHUNK]) for i in range(0, len(data), CHUNK)])
@@ -191,14 +198,130 @@ def details(request: Request, import_id: UUID) -> Detail:
         return lookup(db, owner(request, db), import_id)
 
 
-@router.post("/{import_id}/start", status_code=202)
-def start(request: Request, import_id: UUID) -> Detail:
-    """The import ID identifies the single allowed processing job. Replays return its current state."""
+class Update(Strict):
+    config_digest: str | None = Field(pattern=r"^[0-9a-f]{64}$")
+    config: Schema
+
+    @model_validator(mode="after")
+    def check_draft(self):
+        self.config.check_draft()
+        return self
+
+
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate key")
+    return result
+
+
+def definition(db, workspace, import_id):
+    return db.execute(sa.select(configs.c.definition, configs.c.config_digest).where(
+        configs.c.workspace_id == workspace, configs.c.import_id == import_id)).first()
+
+
+def confirmed(row, item):
+    if not row or row.config_digest != item.config_digest:
+        raise HTTPException(409)
+    config = Schema.model_validate(row.definition)
+    if config.fingerprint() != item.config_digest or [c.name for c in config.columns] != item.columns:
+        raise HTTPException(409)
+    return config
+
+
+@router.get("/{import_id}/schema")
+def schema_review(request: Request, import_id: UUID):
+    """Bounded suggestions for drafts and the current or frozen configuration."""
+    with request.app.state.session() as db:
+        workspace = owner(request, db)
+        item = lookup(db, workspace, import_id)
+        if item.processor != VALIDATION["processor"]:
+            raise HTTPException(409)
+        row = definition(db, workspace, import_id)
+        frozen = item.status != "preview"
+        result = dict(config=row.definition if row else None,
+                      config_digest=row.config_digest if row else None, frozen=frozen)
+        if frozen:
+            confirmed(row, item)
+            return result
+        raw = b"".join(db.scalars(sa.select(chunks.c.payload).where(
+            chunks.c.workspace_id == workspace, chunks.c.import_id == item.id).order_by(chunks.c.sequence)))
+    if digest(raw) != item.fingerprint:
+        raise HTTPException(409)
+    return result | infer(raw)
+
+
+def save_schema(request, import_id, data):
+    try:
+        update = Update.model_validate(json.loads(data.decode("utf-8"), object_pairs_hook=unique_keys))
+    except ValidationError as exc:
+        issue = exc.errors(include_input=False, include_context=False, include_url=False)[0]
+        loc = issue["loc"]
+        prefix = f"Column {loc[2] + 1}. " if loc[:2] == ("config", "columns") and len(loc) > 2 else ""
+        message = issue["msg"].removeprefix("Value error, ") if issue["type"] == "value_error" else (
+            "Check required settings, data types, formats and list limits.")
+        raise HTTPException(422, detail={"schema": prefix + message}) from None
+    except (ValueError, RecursionError):
+        raise HTTPException(422) from None
+    config = update.config
+    fingerprint = config.fingerprint()
     with request.app.state.session.begin() as db:
         workspace = owner(request, db, lock=True)
         item = lookup(db, workspace, import_id)
+        if item.processor != VALIDATION["processor"] or item.status != "preview":
+            raise HTTPException(409)
+        if [c.name for c in config.columns] != item.columns:
+            raise HTTPException(422, detail={"schema": "Column names and order must match the file."})
+        current = definition(db, workspace, item.id)
+        if update.config_digest != (current.config_digest if current else None):
+            raise HTTPException(409)
+        values = dict(definition=config.model_dump(), config_digest=fingerprint)
+        if current:
+            db.execute(configs.update().where(configs.c.workspace_id == workspace,
+                                              configs.c.import_id == item.id).values(**values))
+        else:
+            db.execute(configs.insert().values(workspace_id=workspace, import_id=item.id, **values))
+    return {"config_digest": fingerprint, "config": config}
+
+
+@router.put("/{import_id}/schema")
+async def configure(request: Request, import_id: UUID):
+    """Send JSON with config and config_digest (explicit null on first save). See README."""
+    await run_in_threadpool(authorize, request, None)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(422)
+    data = bytearray()
+    try:
+        async with asyncio.timeout(10):
+            async for part in request.stream():
+                if len(data) + len(part) > 131072:
+                    raise HTTPException(413, detail="SCHEMA_TOO_LARGE")
+                data.extend(part)
+    except TimeoutError:
+        raise HTTPException(408) from None
+    return await run_in_threadpool(save_schema, request, import_id, data)
+
+
+@router.post("/{import_id}/start", status_code=202)
+def start(request: Request, import_id: UUID, config_digest: str | None = Query(
+        None, pattern=r"^[0-9a-f]{64}$")) -> Detail:
+    """Freeze the saved digest. Existing structural imports keep their original contract."""
+    with request.app.state.session.begin() as db:
+        workspace = owner(request, db, lock=True)
+        item = lookup(db, workspace, import_id)
+        if item.processor == VALIDATION["processor"]:
+            if config_digest is None:
+                raise HTTPException(409)
+            if item.status == "preview":
+                item.config_digest = config_digest
+            if item.config_digest != config_digest:
+                raise HTTPException(409)
+            confirmed(definition(db, workspace, item.id), item)
+        elif item.processor != SETTINGS["processor"] or config_digest is not None:
+            raise HTTPException(409)
         if item.status == "preview":
-            db.execute(jobs.insert().values(workspace_id=workspace, import_id=import_id, status="queued"))
+            db.execute(jobs.insert().values(workspace_id=workspace, import_id=import_id,
+                                            status="queued", config_digest=config_digest))
         return lookup(db, workspace, import_id)
 
 
@@ -210,38 +333,134 @@ def completed(request, db, import_id):
     query = (sa.select(versions).where(versions.c.workspace_id == workspace,
                                         versions.c.import_id == import_id, versions.c.valid_from == 1)
              .order_by(versions.c.ordinal))
-    return item, query
+    return workspace, item, query
+
+
+def issue_query(query, rule=None):
+    query = query.join(findings, sa.and_(
+        findings.c.import_id == versions.c.import_id, findings.c.workspace_id == versions.c.workspace_id,
+        findings.c.ordinal == versions.c.ordinal, findings.c.valid_from == versions.c.valid_from
+    )).add_columns(findings.c["keys"].label("issues"))
+    if rule:
+        query = query.where(findings.c["keys"].op("@>")(sa.cast([rule], sa.ARRAY(sa.Text))))
+    return query
+
+
+def profile(db, workspace, item):
+    if not item.config_digest:
+        raise HTTPException(409)
+    data = db.scalar(sa.select(jobs.c.profile).where(jobs.c.import_id == item.id,
+                                                     jobs.c.workspace_id == workspace))
+    rules = Validator(confirmed(definition(db, workspace, item.id), item)).rules
+    if not data or not data["counts"].keys() <= rules.keys():
+        raise HTTPException(409)
+    return {**data, "rules": {k: rules[k] for k in data["counts"]},
+            "total": item.total, "valid": item.processed, "invalid": item.rejected,
+            "finding_count": sum(data["counts"].values()),
+            "pass_percent": round(100 * item.processed / item.total, 2)}
+
+
+@router.get("/{import_id}/summary")
+def summary(request: Request, import_id: UUID):
+    with request.app.state.session() as db:
+        workspace, item, _ = completed(request, db, import_id)
+        return profile(db, workspace, item)
 
 
 @router.get("/{import_id}/results")
 def results(request: Request, import_id: UUID, offset: Offset = 0, limit: Limit = 25,
-            rejected_only: bool = False) -> Results:
-    """Return original fields and structural outcomes, including records with the wrong width."""
+            rejected_only: bool = False, outcome: Literal["valid", "invalid"] | None = None) -> Results:
     with request.app.state.session() as db:
-        item, query = completed(request, db, import_id)
-        if rejected_only:
-            query = query.where(versions.c.outcome == "wrong_width")
+        _, item, query = completed(request, db, import_id)
+        if outcome and (not item.config_digest or rejected_only):
+            raise HTTPException(422)
+        if rejected_only or outcome:
+            category = outcome or ("invalid" if item.config_digest else "wrong_width")
+            query = query.where(versions.c.outcome == category)
+        total = item.processed if outcome == "valid" else item.rejected if rejected_only or outcome else item.total
         rows = db.execute(query.limit(limit).offset(offset)).mappings()
-        return Results(items=list(rows), total=item.rejected if rejected_only else item.total)
+        return Results(items=list(rows), total=total)
 
 
-@router.get("/{import_id}/export", response_class=Response,
-            responses={200: {"content": {"text/csv": {}}}})
-def export(request: Request, import_id: UUID):
-    """Export structurally processed records in original order with spreadsheet formula guards."""
+@router.get("/{import_id}/findings")
+def issues(request: Request, import_id: UUID, offset: Offset = 0, limit: Limit = 10,
+           rule: str | None = Query(None, min_length=1, max_length=32)):
+    """Page by affected record. Resolve rule IDs through the summary dictionary."""
     with request.app.state.session() as db:
-        item, query = completed(request, db, import_id)
+        workspace, item, query = completed(request, db, import_id)
+        stats = profile(db, workspace, item)
+        if rule and rule not in stats["counts"]:
+            raise HTTPException(422)
+        rows = db.execute(issue_query(query, rule).limit(limit).offset(offset)).mappings()
+        return {"total": stats["counts"][rule] if rule else item.rejected,
+                "items": [dict(ordinal=row.ordinal, fields=row.fields,
+                               issues=[rule] if rule else row.issues) for row in rows]}
+
+
+@router.get("/{import_id}/results/{ordinal}")
+def inspect_record(request: Request, import_id: UUID, ordinal: int):
+    with request.app.state.session() as db:
+        _, item, query = completed(request, db, import_id)
+        if not 1 <= ordinal <= item.total:
+            raise HTTPException(404)
+        row = db.execute(query.where(versions.c.ordinal == ordinal)).mappings().one()
+        record = Record.model_validate(row).model_dump()
+        if row.outcome == "invalid":
+            keys = db.scalar(sa.select(findings.c["keys"]).where(
+                findings.c.workspace_id == row.workspace_id, findings.c.import_id == item.id,
+                findings.c.ordinal == ordinal, findings.c.valid_from == 1))
+            if not keys:
+                raise HTTPException(409)
+            rules = profile(db, row.workspace_id, item)["rules"]
+            return record | {"issues": {k: rules[k] for k in keys}}
+        return record | {"issues": {}}
+
+
+def report(db, workspace, item, query):
+    stats = profile(db, workspace, item)
+    # Append one bounded record at a time. Resolve compact IDs via the shared dictionary.
+    header = dict(import_id=str(item.id), config_digest=item.config_digest,
+                  columns=item.columns, summary=stats)
+    buf = BytesIO()
+    buf.write(json.dumps(header, ensure_ascii=False).encode()[:-1] + b',"records":[')
+    count = issues = 0
+    with db.execute(issue_query(query).execution_options(yield_per=100)) as rows:
+        for row in rows:
+            if count:
+                buf.write(b",")
+            buf.write(json.dumps(dict(ordinal=row.ordinal, fields=row.fields, issues=row.issues),
+                                 ensure_ascii=False, separators=(",", ":")).encode())
+            count += 1
+            issues += len(row.issues)
+    if (count, issues) != (item.rejected, stats["finding_count"]):
+        raise HTTPException(409)
+    buf.write(b"]}")
+    return Response(buf.getvalue(), media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="findings-{item.id}.json"',
+        "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/{import_id}/export", response_class=Response)
+def export(request: Request, import_id: UUID, kind: Literal["valid", "invalid", "findings"] | None = None):
+    """Export original values by outcome or a structured JSON report."""
+    with request.app.state.session() as db:
+        workspace, item, query = completed(request, db, import_id)
+        if kind and not item.config_digest:
+            raise HTTPException(409)
+        if kind == "findings":
+            return report(db, workspace, item, query)
+        category = kind or ("valid" if item.config_digest else "processed")
         output = StringIO(newline="")
         writer = csv.writer(output, quoting=csv.QUOTE_ALL)
         writer.writerow(map(spreadsheet_cell, item.columns))
         count = 0
-        with db.execute(query.where(versions.c.outcome == "processed")
+        with db.execute(query.where(versions.c.outcome == category)
                         .execution_options(yield_per=250)) as rows:
             for row in rows:
                 writer.writerow(map(spreadsheet_cell, row.fields))
                 count += 1
-        if count != item.processed:
+        if count != (item.rejected if category == "invalid" else item.processed):
             raise HTTPException(409)
-        return Response(output.getvalue(), media_type="text/csv",
-                        headers={"Content-Disposition": f'attachment; filename="processed-{import_id}.csv"',
-                                 "X-Content-Type-Options": "nosniff"})
+        return Response(output.getvalue(), media_type="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="{category}-{import_id}.csv"',
+            "X-Content-Type-Options": "nosniff"})

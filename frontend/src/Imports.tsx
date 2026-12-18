@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { Feedback, Pager, pages, useData } from './controls'
+import { SchemaPanel } from './SchemaPanel'
+import { ValidationResults } from './ValidationResults'
+import { useRef, useState } from 'react'
 import { problemText, request, type ImportItem, type ImportDetail, type Page, type ResultRow } from './api'
 import { Icon } from './Icon'
 
 const ongoing = (item: ImportItem) => ['queued', 'running', 'interrupted'].includes(item.status)
-const pages = (n: number) => n.toLocaleString('en-US')
 const size = (bytes: number) => bytes < 1024 ? bytes + ' bytes' : (bytes / 1024).toFixed(1) + ' KiB'
 
 export function Timestamp({ value }: { value: string }) {
@@ -13,52 +15,8 @@ export function Timestamp({ value }: { value: string }) {
   </time>
 }
 
-function Feedback({ message, retry }: { message: string; retry?: () => void }) {
-  return <div className="notice problem" role="alert">{message}
-    {retry && <button className="text-link" onClick={retry}>Try again</button>}</div>
-}
-
 function State({ item }: { item: ImportItem }) {
   return <span className={'badge ' + item.status}>{item.status === 'preview' ? 'Ready to start' : item.status}</span>
-}
-
-function Pager({ offset, total, limit, change }: {
-  offset: number; total: number; limit: number; change: (next: number) => void
-}) {
-  if (total <= limit) return null
-  return <div className="pager">
-    <span>{pages(offset + 1)}–{pages(Math.min(offset + limit, total))} of {pages(total)}</span>
-    <button className="button" disabled={!offset} onClick={() => change(offset - limit)}>Previous</button>
-    <button className="button" disabled={offset + limit >= total} onClick={() => change(offset + limit)}>Next</button>
-  </div>
-}
-
-function useData<T>(path: string, revision = 0, poll?: (data: T) => boolean) {
-  const [value, setValue] = useState<{ path: string; data: T }>()
-  const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    let live = true
-    let timer: number | undefined
-    async function load() {
-      setError('')
-      try {
-        const data: T = await (await request(path)).json()
-        if (!live) return
-        setValue({ path, data })
-        if (poll?.(data)) timer = window.setTimeout(load, 1200)
-      } catch (problem) {
-        if (live) setError(problemText(problem))
-      }
-    }
-    void load()
-    return () => { live = false; window.clearTimeout(timer) }
-  }, [path, revision, attempt, poll])
-  const retry = () => setAttempt(n => n + 1)
-  const data = value?.path === path ? value.data : undefined
-  const feedback = error ? <Feedback message={error} retry={retry} /> :
-    !data ? <p className="waiting" role="status">Loading…</p> : null
-  return { data, feedback, retry }
 }
 
 function historyActive(page: Page<ImportItem>) {
@@ -211,6 +169,7 @@ export function ImportView({ id }: { id: string }) {
   if (!item || feedback) return <><Back />{feedback}</>
   const done = item.status === 'completed'
   const draft = item.status === 'preview'
+  const validation = item.processor === 'validation-v1'
   const progress = pages(item.checkpoint) + ' of ' + pages(item.total)
   return <div className="import-view">
     <Back />
@@ -218,19 +177,19 @@ export function ImportView({ id }: { id: string }) {
       <div><h1>{item.filename}</h1>
         <p>{size(item.byte_count)} · {pages(item.total)} records · {item.columns.length} columns</p>
       </div>
-      {draft && <button className="button primary" disabled={busy} onClick={() => action('start')}>
+      {draft && !validation && <button className="button primary" disabled={busy} onClick={() => action('start')}>
         {busy ? 'Starting…' : 'Start processing'}<Icon name="right" size={16} /></button>}
-      {done && item.processed > 0 && <button className="button primary" disabled={busy} onClick={() => action('export')}>
+      {done && !validation && item.processed > 0 && <button className="button primary" disabled={busy} onClick={() => action('export')}>
         <Icon name="download" size={17} />{busy ? 'Preparing…' : 'Download CSV'}</button>}
       {(item.status === 'failed' || (done && !item.processed)) && <a href="#/new" className="button primary">New import</a>}
     </div>
     {error && <Feedback message={error} />}
     <section className="card progress-card">
       <div className="row-title"><h2>{draft ? 'Review your file' : 'Processing status'}</h2><State item={item} /></div>
-      {draft && <p>Check the header and sample below. Processing checks the field count of every record.</p>}
+      {draft && <p>Check the header and sample below. {validation ? 'Review suggested types and rules before starting.' : 'Processing checks the field count of every record.'}</p>}
       {!draft && <div aria-live="polite">
         <progress aria-label="Records checked" value={item.checkpoint} max={item.total} />
-        <p>{progress} checked · {pages(item.processed)} processed · {pages(item.rejected)} field count mismatches</p>
+        <p>{progress} checked · {pages(item.processed)} {validation ? "valid" : "processed"} · {pages(item.rejected)} {validation ? "invalid" : "field count mismatches"}</p>
         {item.attempt > 1 && <p>Processing attempt {item.attempt} · Resumed from the saved checkpoint.</p>}
         {item.status === 'interrupted' && <p>Interrupted. The worker will resume automatically when available.
           If this persists, restart the local launcher.</p>}
@@ -238,12 +197,13 @@ export function ImportView({ id }: { id: string }) {
           If this persists, check the local launcher.</p>}
         {item.error && <Feedback message={item.error} />}
       </div>}
-      {done && <p className="notice">Structural processing only. Data quality has not been validated.
+      {done && !validation && <p className="notice">Structural processing only. Data quality has not been validated.
         {item.rejected > 0 && ' Rows with mismatched field counts are excluded from export. Fix the original and reimport.'}
         {item.processed > 0 && ' Spreadsheet formula prefixes are escaped in the download.'}</p>}
       <details><summary>File fingerprint</summary><code>SHA-256 · {item.fingerprint}</code></details>
     </section>
-    {done ? <Results item={item} /> :
+    {validation && <SchemaPanel path={path} draft={draft} started={retry} />}
+    {done ? (validation ? <ValidationResults item={item} /> : <Results item={item} />) :
       <section className="card">
         <div className="card-heading"><h2>File preview</h2><span>First {item.preview.length} records</span></div>
         <Grid columns={item.columns} preview rows={item.preview.map((fields, i) => ({

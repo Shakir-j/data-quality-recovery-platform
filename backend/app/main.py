@@ -28,7 +28,7 @@ ERRORS = {
     404: ("NOT_FOUND", "Resource not found."),
     405: ("METHOD_NOT_ALLOWED", "Unsupported method."),
     408: ("UPLOAD_TIMEOUT", "Upload timed out. Retry with the same file."),
-    409: ("CONFLICT", "Submission key conflict or results are not ready. Refresh and check the import."),
+    409: ("CONFLICT", "Request conflicts with the saved import. Reload and check the schema or processing status."),
     412: ("WORKSPACE_CHANGED", "Workspace changed in another tab. Reload before continuing."),
     413: ("TOO_LARGE", "Choose a CSV file up to 4 MiB."),
     415: ("CSV_REQUIRED", "Upload an uncompressed text/csv file."),
@@ -99,6 +99,10 @@ def create_app(settings: Settings, *, test_connection=None):
 
     @api.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if exc.status_code == 413 and exc.detail == "SCHEMA_TOO_LARGE":
+            return failure(request, 413, (exc.detail, "Reduce schema settings to 128 KiB or less."))
+        if exc.status_code == 422 and isinstance(exc.detail, dict) and "schema" in exc.detail:
+            return failure(request, 422, ("INVALID_SCHEMA", exc.detail["schema"]))
         if exc.status_code == 503 and exc.detail == "UPLOAD_BUSY":
             return failure(request, 503, ("UPLOAD_BUSY", "Uploads are busy. Retry with the same file."))
         return failure(request, exc.status_code)

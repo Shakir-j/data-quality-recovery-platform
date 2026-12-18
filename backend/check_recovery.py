@@ -41,7 +41,10 @@ def create(client, data):
         "Idempotency-Key": str(uuid4()), "Content-Type": "text/csv"})
     assert result.status_code == 201
     key = UUID(result.json()["id"])
-    assert client.post(f"{base}/{key}/start").status_code == 202
+    config = {"columns": [{"name": name, "kind": "string"} for name in result.json()["columns"]]}
+    saved = client.put(f"{base}/{key}/schema", json={"config_digest": None, "config": config})
+    assert saved.status_code == 200
+    assert client.post(f"{base}/{key}/start", params={"config_digest": saved.json()["config_digest"]}).status_code == 202
     return key
 
 
