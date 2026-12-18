@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { connect, ConnectionError, revoke, type Problem, type Workspace } from './api'
+import { connect, ConnectionError, revoke, workspaceChanged, type Problem, type Workspace } from './api'
 import { Icon, type SymbolName } from './Icon'
-import { History, ImportView, NewImport } from './Imports'
+import { History, ImportView, NewImport, Timestamp } from './Imports'
 
 const areas = [
   ['dashboard', 'Dashboard', 'dashboard'],
@@ -15,6 +15,7 @@ const messages: Record<Problem, string> = {
   offline: 'The API is unreachable. Check the local server and try again.',
   storage: 'Workspace storage is unavailable. Try again when the database is ready.',
   expired: 'This session has expired or was revoked. Start a new workspace to continue.',
+  changed: workspaceChanged,
   cookies: 'Allow cookies for this local site, then try again to keep your workspace open.',
   unexpected: 'We could not verify this workspace. Please try again.',
 }
@@ -49,13 +50,6 @@ function Detail({ icon, title, children }: { icon: SymbolName; title: string; ch
     <span className="detail-icon"><Icon name={icon} size={19} /></span>
     <div><dt>{title}</dt><dd>{children}</dd></div>
   </div>
-}
-
-function Timestamp({ value }: { value: string }) {
-  return <time dateTime={value} title={new Date(value).toString()}>
-    {new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric',
-      hour: '2-digit', minute: '2-digit', hour12: true })}
-  </time>
 }
 
 function WorkspaceInfo({ session, end }: { session: Workspace; end: () => void }) {
@@ -121,12 +115,14 @@ export function App() {
     if (!quiet) setBusy(true)
     try {
       if (action === 'end') {
-        await revoke()
+        if (!workspace) return
+        await revoke(workspace.id)
         setWorkspace(undefined)
         setEnded(true)
         location.hash = '/dashboard'
       } else {
         const next = await connect(action === 'refresh')
+        if (workspace && workspace.id !== next.id) throw new ConnectionError('changed')
         setWorkspace(next)
         if (!quiet) setRevision(n => n + 1)
         setEnded(false)
@@ -134,7 +130,7 @@ export function App() {
       setProblem(undefined)
     } catch (error) {
       const cause = error instanceof ConnectionError ? error.problem : 'unexpected'
-      if (cause === 'expired') setWorkspace(undefined)
+      if (cause === 'expired' || cause === 'changed') setWorkspace(undefined)
       setProblem(cause)
     } finally {
       pending.current = false
@@ -206,15 +202,17 @@ export function App() {
             <h2>{busy ? 'Connecting to your workspace…' : restart ? 'Session ended' : 'Connection unavailable'}</h2>
             {!busy && <>
               <p>{problem ? messages[problem] : 'You can now start a separate temporary workspace.'}</p>
-              <button className="button primary" onClick={() => update(workspace ? 'refresh' : 'start')}>
-                {restart ? 'Start new session' : 'Try again'}
-              </button>
+              {problem === 'changed' ?
+                <button className="button primary" onClick={() => location.reload()}>Reload</button> :
+                <button className="button primary" onClick={() => update(workspace ? 'refresh' : 'start')}>
+                  {restart ? 'Start new session' : 'Try again'}
+                </button>}
             </>}
           </section> :
           detailId ? <ImportView key={workspace.id + detailId} id={detailId} /> :
-          active === 'new' ? <NewImport key={workspace.id} /> :
+          active === 'new' ? <NewImport key={workspace.id} workspaceId={workspace.id} /> :
           <>
-            <History key={workspace.id} revision={revision} />
+            <History key={workspace.id} workspaceId={workspace.id} revision={revision} />
             <WorkspaceInfo session={workspace} end={() => update('end')} />
           </>}
       </main>

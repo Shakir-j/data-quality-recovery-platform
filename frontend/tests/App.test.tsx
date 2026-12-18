@@ -85,6 +85,16 @@ test('ending a session requires confirmation and removes the workspace', async (
   if (!confirm) throw new Error('Missing confirmation')
   fireEvent.click(confirm)
   await waitFor(() => expect(screen.getByText('Start new session')).toBeTruthy())
-  expect(fetch).toHaveBeenLastCalledWith('/api/v1/session', expect.objectContaining({ method: 'DELETE' }))
+  expect(fetch).toHaveBeenLastCalledWith('/api/v1/session?workspace_id=' + workspace.id, expect.objectContaining({ method: 'DELETE' }))
   expect(screen.queryByTitle(workspace.id)).toBeNull()
+})
+
+test('refresh stops when another tab has switched workspaces', async () => {
+  transport().mockResolvedValueOnce(ready()).mockResolvedValueOnce(Response.json(workspace))
+    .mockResolvedValueOnce(ready()).mockResolvedValueOnce(Response.json({ ...workspace, id: 'other' }))
+  render(<App />)
+  fireEvent.click(await screen.findByText('Refresh'))
+  expect(await screen.findByRole('button', { name: 'Reload' })).toBeTruthy()
+  expect(screen.queryByTitle(workspace.id)).toBeNull()
+  expect(screen.queryByTitle('other')).toBeNull()
 })

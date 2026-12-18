@@ -6,6 +6,13 @@ const ongoing = (item: ImportItem) => ['queued', 'running', 'interrupted'].inclu
 const pages = (n: number) => n.toLocaleString('en-US')
 const size = (bytes: number) => bytes < 1024 ? bytes + ' bytes' : (bytes / 1024).toFixed(1) + ' KiB'
 
+export function Timestamp({ value }: { value: string }) {
+  return <time dateTime={value} title={new Date(value).toString()}>
+    {new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: true })}
+  </time>
+}
+
 function Feedback({ message, retry }: { message: string; retry?: () => void }) {
   return <div className="notice problem" role="alert">{message}
     {retry && <button className="text-link" onClick={retry}>Try again</button>}</div>
@@ -58,9 +65,10 @@ function historyActive(page: Page<ImportItem>) {
   return page.items.some(ongoing)
 }
 
-export function History({ revision }: { revision: number }) {
+export function History({ revision, workspaceId }: { revision: number; workspaceId: string }) {
   const [offset, setOffset] = useState(0)
-  const { data, feedback } = useData<Page<ImportItem>>('/imports?limit=8&offset=' + offset, revision, historyActive)
+  const { data, feedback } = useData<Page<ImportItem>>('/imports?limit=8&offset=' + offset +
+    '&workspace_id=' + workspaceId, revision, historyActive)
   return <section className="card imports" aria-labelledby="history-title">
     <div className="card-heading"><Icon name="history" size={20} /><h2 id="history-title">Import history</h2></div>
     {feedback || (data && (data.total === 0 ?
@@ -74,7 +82,7 @@ export function History({ revision }: { revision: number }) {
           <span className="file-label"><Icon name="file" /><strong>{item.filename}</strong></span>
           <span>{pages(item.total)}<span className="mobile-label"> records</span></span>
           <State item={item} />
-          <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
+          <Timestamp value={item.created_at} />
           <Icon name="right" size={16} />
         </a>)}
         <Pager offset={offset} change={setOffset} total={data.total} limit={8} />
@@ -86,7 +94,7 @@ function Back() {
   return <a className="back text-link" href="#/dashboard">← Import history</a>
 }
 
-export function NewImport() {
+export function NewImport({ workspaceId }: { workspaceId: string }) {
   const picker = useRef<HTMLInputElement>(null)
   const [drag, setDrag] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -106,7 +114,8 @@ export function NewImport() {
     setBusy(true)
     setError('')
     try {
-      const response = await request('/imports?filename=' + encodeURIComponent(selection.file.name), 'POST', selection)
+      const query = new URLSearchParams({ filename: selection.file.name, workspace_id: workspaceId })
+      const response = await request('/imports?' + query, 'POST', selection)
       const item: ImportDetail = await response.json()
       if (location.hash === '#/new') location.hash = '/imports/' + item.id
     } catch (problem) { setError(problemText(problem)) }

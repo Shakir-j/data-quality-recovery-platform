@@ -59,12 +59,14 @@ class Results(BaseModel):
     total: int
 
 
-def owner(request, db, lock=False):
+def owner(request, db, lock=False, expected=None):
     cookie = request.app.state.settings.cookie
     query = sa.select(workspaces.c.id).where(identity(request.cookies.get(cookie)))
     workspace = db.scalar(query.with_for_update() if lock else query)
     if workspace is None:
         raise HTTPException(401)
+    if expected is not None and workspace != expected:
+        raise HTTPException(412)
     return workspace
 
 
@@ -88,26 +90,36 @@ def lookup(db, workspace, import_id):
     return Detail.model_validate(row)
 
 
-def authorize(request):
+def authorize(request, workspace_id):
     with request.app.state.session() as db:
-        return owner(request, db)
+        return owner(request, db, expected=workspace_id)
+
+
+def replay(db, workspace, key, request_hash):
+    receipt = db.execute(sa.select(receipts).where(
+        receipts.c.workspace_id == workspace, receipts.c.operation == "upload",
+        receipts.c.key == key)).mappings().first()
+    if receipt is None:
+        return None
+    if receipt.request_digest != request_hash:
+        raise HTTPException(409)
+    return lookup(db, workspace, receipt.import_id)
 
 
 def store(request, data, filename, key, expected):
     fingerprint = digest(data)
     request_hash = digest((fingerprint + ":" + filename).encode())
+    with request.app.state.session() as db:
+        owner(request, db, expected=expected)
+        if existing := replay(db, expected, key, request_hash):
+            return existing, False
+
+    # Parse outside the transaction. Another request may win while we parse.
     columns, preview, total = inspect_csv(data)
     with request.app.state.session.begin() as db:
-        workspace = owner(request, db, lock=True)
-        if workspace != expected:
-            raise HTTPException(401)
-        receipt = db.execute(sa.select(receipts).where(
-            receipts.c.workspace_id == workspace, receipts.c.operation == "upload",
-            receipts.c.key == key)).mappings().first()
-        if receipt:
-            if receipt.request_digest != request_hash:
-                raise HTTPException(409)
-            return lookup(db, workspace, receipt.import_id), False
+        workspace = owner(request, db, lock=True, expected=expected)
+        if existing := replay(db, workspace, key, request_hash):
+            return existing, False
         count, size = db.execute(sa.select(sa.func.count(), sa.func.sum(imports.c.byte_count))
                                  .where(imports.c.workspace_id == workspace)).one()
         if count >= MAX_IMPORTS or (size or 0) + len(data) > 16 * 1024 * 1024:
@@ -129,9 +141,9 @@ def store(request, data, filename, key, expected):
              openapi_extra={"requestBody": {"required": True, "content": {
                  "text/csv": {"schema": {"type": "string", "format": "binary"}}}}})
 async def upload(request: Request, response: Response, filename: str,
-                 idempotency_key: Annotated[UUID, Header()]) -> Detail:
+                 idempotency_key: Annotated[UUID, Header()], workspace_id: UUID | None = None) -> Detail:
     """Send raw UTF-8 bytes. Retry with the same UUID and filename. A new UUID creates a new draft."""
-    workspace = await run_in_threadpool(authorize, request)
+    workspace = await run_in_threadpool(authorize, request, workspace_id)
     check_name(filename)
     if (request.headers.get("content-type", "").split(";")[0].lower() != "text/csv"
             or request.headers.get("content-encoding", "identity") != "identity"):
@@ -141,7 +153,7 @@ async def upload(request: Request, response: Response, filename: str,
         raise HTTPException(413)
     slots = request.app.state.uploads
     if slots.locked():
-        raise HTTPException(503)
+        raise HTTPException(503, detail="UPLOAD_BUSY")
     async with slots:
         data = bytearray()
         try:
@@ -163,9 +175,10 @@ Limit = Annotated[int, Query(ge=1, le=50)]
 
 
 @router.get("")
-def history(request: Request, offset: Offset = 0, limit: Limit = 10) -> History:
+def history(request: Request, offset: Offset = 0, limit: Limit = 10,
+            workspace_id: UUID | None = None) -> History:
     with request.app.state.session() as db:
-        workspace = owner(request, db)
+        workspace = owner(request, db, expected=workspace_id)
         query = select_imports(workspace).order_by(imports.c.created_at.desc(), imports.c.id.desc())
         total = db.scalar(sa.select(sa.func.count()).where(imports.c.workspace_id == workspace))
         return History(items=list(db.execute(query.limit(limit).offset(offset)).mappings()), total=total)

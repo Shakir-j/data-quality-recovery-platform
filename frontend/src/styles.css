@@ -187,13 +187,12 @@ progress::-webkit-progress-value { background: var(--teal); }
 .import-view .card-heading { justify-content: space-between; flex-wrap: wrap; }
 .card-heading span, .card-heading label { color: var(--muted); font-size: 13px; }
 .card-heading input { accent-color: var(--teal); vertical-align: middle; }
-.scroll { overflow: auto; max-height: 520px; border-radius: 0 0 14px 14px; }
-table { width: 100%; text-align: left; font-size: 13px; }
-th, td { padding: 12px 18px; border-bottom: 1px solid #edf1f5; vertical-align: top; white-space: pre-wrap;
-  overflow-wrap: anywhere; min-width: 108px; max-width: 360px; }
+.scroll { overflow-x: auto; border-radius: 0 0 14px 14px; }
+table { width: max-content; min-width: 100%; text-align: left; font-size: 13px; }
+th, td { padding: 10px 12px; border-bottom: 1px solid #edf1f5; vertical-align: top; white-space: pre-wrap;
+  overflow-wrap: anywhere; min-width: 76px; max-width: 360px; }
 th { background: #f6f9fb; color: #4b6176; font-weight: 600; }
 th:first-child { min-width: 52px; }
-thead th { position: sticky; top: 0; }
 .ragged > * { background: #fff7e6; }
 @media(max-width: 1000px) {
   .history-grid { grid-template-columns: minmax(0,1fr) auto 15px; gap: 6px 12px; padding: 15px 18px; }

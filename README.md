@@ -1,5 +1,7 @@
 # AI-Powered Data Quality and Recovery Platform
 
+**Project status** — Milestones 1–3 are complete and approved. Milestones 4–12 are pending. This repository contains the local application and its verification steps.
+
 The local React dashboard accepts CSV files in isolated 24-hour workspaces. FastAPI stores the source in PostgreSQL 18. A separate worker checks record structure and resumes from committed progress after interruption. Users can review mismatches and export the processed rows.
 
 **Processing is structural.** Business validation, duplicate detection, corrections, JSON intake, machine learning and public deployment remain planned. Empty fields are preserved. A successful job does not certify data quality.
@@ -48,9 +50,11 @@ The named volume is retained. Ctrl+C in the foreground runner stops the web serv
 
 The [interactive schema](http://127.0.0.1:8000/docs) includes existing session and health routes. All import routes require a live workspace cookie. Mutations also require the configured origin and `X-DQP-Request: 1`.
 
+The browser supplies the displayed `workspace_id` on history, upload and session deletion. This optional precondition only narrows cookie access. A different live workspace returns 412. Reload before continuing if another tab changed the session. When both upload slots are occupied, `503 UPLOAD_BUSY` means retry the current selection.
+
 | Under `/api/v1/imports` | Purpose |
 |---|---|
-| POST collection with `?filename=orders.csv` | Raw `text/csv` body and UUID `Idempotency-Key`. Returns the saved preview. Reusing the key with different bytes or filename returns 409. |
+| POST collection with `?filename=orders.csv` | Raw `text/csv` body and UUID `Idempotency-Key`. Returns the saved preview. After file name, type and size checks, a saved key with different bytes or filename returns 409 before CSV parsing. |
 | GET collection | History in descending creation order. Use `limit` and `offset` for pages of up to 50 items. |
 | GET `/{id}` | File metadata, preview, SHA-256, job status, attempt and committed counts. |
 | POST `/{id}/start` | Confirm one durable job per draft. |

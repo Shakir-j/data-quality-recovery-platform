@@ -29,6 +29,7 @@ ERRORS = {
     405: ("METHOD_NOT_ALLOWED", "Unsupported method."),
     408: ("UPLOAD_TIMEOUT", "Upload timed out. Retry with the same file."),
     409: ("CONFLICT", "Submission key conflict or results are not ready. Refresh and check the import."),
+    412: ("WORKSPACE_CHANGED", "Workspace changed in another tab. Reload before continuing."),
     413: ("TOO_LARGE", "Choose a CSV file up to 4 MiB."),
     415: ("CSV_REQUIRED", "Upload an uncompressed text/csv file."),
     429: ("QUOTA", "Workspace limit reached (20 imports or 16 MiB)."),
@@ -64,10 +65,8 @@ def create_app(settings: Settings, *, test_connection=None):
         hosts.extend(["localhost", "127.0.0.1"])
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
-    def failure(request, status, csv_message=None):
-        code, message = ERRORS.get(status, ERRORS[500])
-        if csv_message:
-            code, message = "INVALID_CSV", csv_message
+    def failure(request, status, problem=None):
+        code, message = problem or ERRORS.get(status, ERRORS[500])
         response = JSONResponse({"error": {
             "code": code, "message": message, "request_id": request.state.request_id,
             "retryable": status in (408, 503),
@@ -100,11 +99,13 @@ def create_app(settings: Settings, *, test_connection=None):
 
     @api.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if exc.status_code == 503 and exc.detail == "UPLOAD_BUSY":
+            return failure(request, 503, ("UPLOAD_BUSY", "Uploads are busy. Retry with the same file."))
         return failure(request, exc.status_code)
 
     @api.exception_handler(InvalidCSV)
     async def csv_error(request, exc):
-        return failure(request, 422, str(exc))
+        return failure(request, 422, ("INVALID_CSV", str(exc)))
 
     @api.exception_handler(RequestValidationError)
     async def invalid(request, exc):

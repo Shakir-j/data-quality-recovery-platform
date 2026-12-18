@@ -17,7 +17,7 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-Milestones 1 and 2 are approved. Milestone 3 is implemented and awaiting independent review. Milestones 4–12 are planned. A local 100,000-record run remains a measurement target.
+Milestones 1, 2 and 3 are complete and approved. Milestones 4–12 are pending. A local 100,000-record run remains a measurement target.
 
 ### Version-control checkpoints
 
@@ -25,7 +25,42 @@ After testing and approval, group completed changes into coherent local commits 
 
 ## Milestone 3 · Local CSV ingestion and recovery
 
-The first public checkpoint is [bc68518](https://github.com/Shakir-j/data-quality-recovery-platform/commit/bc68518781c4b1495ed2740ec416cedd9296cf01). The CSV implementation is local pending separate publication approval. See the [workflow, API and reproduction commands](../README.md).
+The first public checkpoint is [bc68518](https://github.com/Shakir-j/data-quality-recovery-platform/commit/bc68518781c4b1495ed2740ec416cedd9296cf01). See the [workflow, API and reproduction commands](../README.md).
+
+### 2026-12-18 · Final engineering review
+
+The approved CSV work includes ingestion and recovery in `bd03a7e`, the interface in `fbffb38` and the corrections below. Earlier measurements describe the initial implementation.
+
+| Severity and symptom | Cause, impact and correction | Regression check and interview lesson |
+|---|---|---|
+| High · A stale browser tab could target a replacement session | Tabs share cookies. History, upload and end-session requests had no way to assert which workspace was on screen. The browser now sends the displayed ID with these requests. A mismatch returns 412 without clearing the new cookie. A changed ID on refresh hides the prior view. | Two successive sessions reproduced an unexpected 200 on history. Check all three operations, an empty replacement history and a still-valid session. Keep cookie authentication independent of the optional precondition. An ID can restrict access but cannot grant it. |
+| High · Expiry during publication left five outcomes | A row lock blocks concurrent revocation, but the clock can advance after the lock. The checkpoint update now also requires a live workspace. Losing that condition rolls back the entire group. | Inject expiry just after the insert in an isolated transaction. Require zero versions, checkpoint and counts. Recheck time-based conditions at the write that publishes progress. |
+| Medium · Reusing a saved key with malformed changed bytes gave 422 instead of 409 | Parsing ran before checking the receipt. A retry depended on current parser rules. Check the authorized fingerprint first, parse a miss outside the transaction and check again under the workspace lock. | A parser stub fails if an identical retry reaches it. Retain the malformed conflict, quota and concurrent submission checks. Idempotency protects the effect even when a response is lost. |
+| Low · Upload saturation looked like storage failure | A full two-slot semaphore shared a generic 503 error. Give it a retryable `UPLOAD_BUSY` response and preserve the selected file and submission key. | Exhaust the test semaphore, verify no draft, release a slot and retry. Exercise the message in React. Backpressure needs an actionable response. |
+| Low · Short names wrapped and the table trapped vertical scrolling | Fixed table width and a 520 px height cap fought the existing pagination. Size columns to their contents with bounded wrapping and allow horizontal scrolling. Reuse the workspace timestamp format in history. | Check the sample on desktop and mobile, compare grid and document scroll dimensions and retain the date test. Test layout in a browser because a simulated DOM cannot measure it reliably. |
+
+#### Verification evidence
+
+- 46 Pytest and 17 Vitest cases passed, along with strict TypeScript, the production build, 17 frontend source comparisons, Alembic drift, the Python lock and dependency checks and the npm tree. Python 3.14.5 and Node 24.13.0 were used. The expiry, receipt, stale-tab and capacity tests each exposed failures before their fixes. No schema or dependency changes.
+- Followed the [sample workflow](../README.md) from an empty browser workspace. Eight preview rows, eight columns, first ID `000001`, 100 processed and zero mismatches. Page two began at `000021`. History persisted on reload. All five pages matched in the API regression. No browser warnings or errors were observed. Desktop and 390 × 844 checks showed a single vertical scroll area and no document-wide horizontal overflow. The browser used the running development server and refreshed frontend. The revised Python code ran in separate test processes. A final live HTTP run rejected three stale operations, returned 201 and 200 for two simultaneous submissions, returned 409 for changed bytes and passed export and session closure.
+- Parsed the actual 8,854-byte browser download and compared its header and every ordered field with the 7,235-byte source. Quoting all cells and writing CRLF reproduced every output byte. No formula guards were needed for this file. A separate five-row fixture preserved UTF-8, embedded commas, doubled quotes, a multiline value and an empty string. Both short and long rows remained visible in results and were excluded from export. Only the formula-like cell gained an apostrophe. Broken quoting failed with 422. The source chunks matched the original bytes.
+- Disposable PostgreSQL 18.7 on loopback used the cached image and a new anonymous volume held across container replacement. Applied Alembic from empty, repeated the upgrade and checked for drift. Restarted the API with a queued job and started a fresh worker. The same session and export survived both a database restart and replacement on that volume. During the gap liveness returned 200 and readiness 503. Temporary services were stopped. No existing volume or job was used for interruption testing.
+- Paused a worker for 19 seconds after committing 250 of 10,000 multiline records. Export returned 409. The 15-second lease expired, the API reported interruption and a second worker completed attempt two in 3.09 seconds from launch to observed completion. The first worker returned safely. Verified 10,000 distinct ordinals from 1 to 10,000 and exact parsed export equality. This exercises process suspension locally. It does not establish an automatic wake-up guarantee on hosted infrastructure.
+- API and worker shared one logical CPU with single-thread numerical settings. The two process measurements were 96 MiB peak working set with 2.22 CPU seconds and 99.5 MiB with 2.98 CPU seconds. The probe did not label each process by role. These peaks are individual, and CPU times cover different lifetimes. PostgreSQL was limited to 0.5 CPU, 256 MiB, 32 MiB shared buffers and 16 connections. A single sample showed 26.74 MiB and 0.33% CPU. Three database connections included the probe. Each application engine allows three connections without overflow. Budget up to six for one API and one worker plus migration and administration headroom.
+- Database size went from 8,402,623 to 10,589,887 bytes for 388,903 source bytes, about 2.09 MiB of growth including indexes and stored outcomes. Row shape, allocation and repeated data affect the ratio. No hard memory limit was imposed on Windows Python. No production capacity or ML performance claim follows from these runs.
+
+#### Approval and runtime synchronization
+
+After approval, the full 63-test suite, strict TypeScript, production build and migration checks passed again. All eight existing jobs were complete before the application restart. The API, worker and Vite restarted with the same running database container. A new synthetic workspace exercised the normal browser proxy, workspace preconditions and receipt replay. The worker processed three records and counted one width mismatch on the first attempt. The export preserved a quoted comma and multiline value, protected a formula and excluded the mismatched record. The test session was closed. Its four records remain in local storage under the current retention policy.
+
+#### Early deployment checkpoint · options only
+
+- Keep the reproducible local version as the zero-cost fallback. For a small demonstration, evaluate one same-origin web service serving the built React assets and FastAPI with a supervised worker while awake. Keep source chunks and progress in external PostgreSQL. Run Alembic once before serving. Require TLS, production origin and cookie checks, bounded pools, restart recovery and explicit storage limits. Replace local-only links and verify build and startup on Linux before release.
+- [Render Free](https://render.com/docs/free) offers 750 hours per workspace per month. Idle web services sleep after 15 minutes and may take about a minute to wake. Files are ephemeral, no free dedicated background worker is listed, and free PostgreSQL expires after 30 days. [Free compute](https://render.com/docs/compute-plans) is 0.1 CPU and 512 MB. High external database traffic can trigger suspension. Test co-location, signup without a card, provider rules, network latency, cold-start timeouts and worker lease timing before relying on this option.
+- [Neon Free](https://neon.com/pricing) lists card-free signup, 1 GB storage per project and monthly allowances of 100 CU-hours and 5 GB egress per project. [PostgreSQL 18 is supported](https://neon.com/docs/postgresql/postgres-version-support). [Idle compute suspends after five minutes](https://neon.com/docs/introduction/scale-to-zero). One-second queue polling prevents inactivity while running. Continuous 0.25 CU for 30 days would consume 180 CU-hours. Evaluate waking on work, scanning outstanding jobs on startup and stopping idle polling, including background dashboard requests. Expiry currently revokes access without freeing storage. Plan retention and abuse limits before public use. Defer or cap ML pending measurements.
+- [Hugging Face Spaces](https://huggingface.co/docs/hub/spaces-overview) restricts outbound ports to 80, 443 and 8080. Standard Psycopg traffic on 5432 would need another supported route. No account, billing, provider runtime or public deployment was tested. Unattended processing during host sleep remains unproven.
+
+**Milestone 10 backlog.** Explain unavailable navigation items and how to reach results from history. Review mobile history dates, wide-table discoverability, keyboard paging and summary metrics once their definitions are stable. Keep the navy and teal interface.
 
 ### Decisions and trade-offs
 
@@ -46,7 +81,7 @@ The first public checkpoint is [bc68518](https://github.com/Shakir-j/data-qualit
 
 ### Verification
 
-- Final run passed 41 Pytest cases and 13 Vitest cases, strict TypeScript, production build, Python lock and dependency checks, npm dependency tree, all 17 frontend input comparisons and Alembic drift checking. Integration schemas rolled back with zero remaining. Repeated startup succeeded against PostgreSQL 18.7.
+- The pre-review run passed 41 Pytest cases and 13 Vitest cases, strict TypeScript, production build, Python lock and dependency checks, npm dependency tree, all 17 frontend input comparisons and Alembic drift checking. Integration schemas rolled back with zero remaining. Repeated startup succeeded against PostgreSQL 18.7.
 - Browser verification covered file selection, eight preview rows, queued and completed states, 100 processed rows, zero field-count mismatches, the download event, pagination to 000021, reload and history. Inspected mobile upload, history and results at 390 × 844. No browser warnings or errors appeared during the check. Component tests cover invalid drops, retry, incomplete states and error feedback.
 - Through the running Vite proxy, two concurrent uploads with one key returned 201 and 200. Concurrent start requests produced a single job on attempt one. The parsed export matched the header and all 100 source rows. The live database interruption regression also passed.
 - One transactional test replayed 603 records with multiline fields and rejected a stale writer. The separate workload check stopped a dedicated child with exit code 72 after a real commit at 250 of 1,000. Export was blocked until completion. After lease expiry, attempt two matched every ordinal, field, empty count and structural outcome of the reference plus all 43,341 CSV export bytes.
@@ -63,7 +98,7 @@ These single runs use a local test client, real PostgreSQL and deliberately shor
 
 ## 2026-12-17 · Milestone 2 connected application
 
-The [Windows runbook](../README.md) covers startup, shutdown, checks and restart after sleep. This milestone is local only. Further work requires independent review and approval.
+The [Windows runbook](../README.md) covers startup, shutdown, checks and restart after sleep. Milestone 2 was approved after local verification.
 
 ### Decisions and lessons
 

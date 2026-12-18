@@ -68,12 +68,14 @@ def publish(factory, job, checkpoint, group, final):
             return False
         db.execute(versions.insert(), group)
         bad = sum(row["outcome"] == "wrong_width" for row in group)
-        updated = db.execute(jobs.update().where(condition).values(
+        # The row lock prevents revocation, but time can still cross expiry during the insert.
+        updated = db.execute(jobs.update().where(condition, sa.exists().where(active())).values(
             checkpoint=checkpoint + len(group), processed=jobs.c.processed + len(group) - bad,
             rejected=jobs.c.rejected + bad, status="completed" if final else "running",
             updated_at=sa.func.clock_timestamp()))
         if updated.rowcount != 1:
-            raise RuntimeError("Lease expired during publication")
+            db.rollback()
+            return False
     return True
 
 

@@ -73,12 +73,15 @@ def open_workspace(request: Request, response: Response) -> Workspace:
 
 
 @router.delete("", status_code=204)
-def revoke(request: Request, response: Response) -> None:
+def revoke(request: Request, response: Response, workspace_id: UUID | None = None) -> None:
     settings = request.app.state.settings
     check = identity(request.cookies.get(settings.cookie))
     with request.app.state.session.begin() as session:
-        result = session.execute(ws.update().where(check).values(status="revoked"))
+        target = check if workspace_id is None else sa.and_(check, ws.c.id == workspace_id)
+        result = session.execute(ws.update().where(target).values(status="revoked"))
         if not result.rowcount:
+            if workspace_id is not None and session.scalar(sa.select(ws.c.id).where(check)):
+                raise HTTPException(412)
             raise HTTPException(401)
     response.delete_cookie(settings.cookie, path="/", secure=settings.production,
                            httponly=True, samesite="strict")

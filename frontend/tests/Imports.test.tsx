@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, test, vi } from 'vitest'
 import { History, ImportView, NewImport } from '../src/Imports'
 
+const workspaceId = '8fc795c8-6b8b-47a4-b934-724f087ff45b'
 const file = new File(['id,note\n001,"a,b"'], 'demo.csv', { type: 'text/csv' })
 const draft = {
   id: '28ca0f54-5a91-40b4-893a-924bb048a7be', filename: file.name, byte_count: file.size,
@@ -25,7 +26,7 @@ afterEach(() => {
 
 test('rejects empty or non-CSV selections before connecting', () => {
   const fetch = transport()
-  render(<NewImport />)
+  render(<NewImport workspaceId={workspaceId} />)
   const drop = screen.getByText('Drop a CSV file here')
   fireEvent.drop(drop, { dataTransfer: { files: [new File(['x'], 'image.png')] } })
   expect(screen.getByRole('alert').textContent).toContain('one CSV')
@@ -38,12 +39,13 @@ test('file retry retains the submission key and sends the original file', async 
   location.hash = '/new'
   const fetch = transport().mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce(Response.json(draft, { status: 201 }))
-  render(<NewImport />)
+  render(<NewImport workspaceId={workspaceId} />)
   fireEvent.change(screen.getByLabelText('CSV file'), { target: { files: [file] } })
   fireEvent.click(screen.getByText('Upload & preview'))
   expect((await screen.findByRole('alert')).textContent).toContain('Connection lost')
   fireEvent.click(screen.getByText('Upload & preview'))
   await waitFor(() => expect(location.hash).toBe('#/imports/' + draft.id))
+  expect(fetch.mock.calls[0]?.[0]).toContain('workspace_id=' + workspaceId)
   expect(fetch.mock.calls[0]?.[1]?.body).toBe(file)
   expect(fetch.mock.calls[0]?.[1]?.headers).toEqual(fetch.mock.calls[1]?.[1]?.headers)
   expect(fetch.mock.calls[0]?.[1]?.headers).toHaveProperty('Idempotency-Key')
@@ -76,7 +78,33 @@ test.each(['interrupted', 'failed'])('never offers incomplete %s output', async 
 test('history errors do not look like an empty workspace', async () => {
   transport().mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ items: [completed], total: 1 }))
-  render(<History revision={0} />)
+  render(<History revision={0} workspaceId={workspaceId} />)
   fireEvent.click(await screen.findByText('Try again'))
   expect(await screen.findByText('demo.csv')).toBeTruthy()
+})
+
+test('history uses the same unambiguous local date format as workspace details', async () => {
+  transport().mockResolvedValueOnce(Response.json({ items: [completed], total: 1 }))
+  render(<History revision={0} workspaceId={workspaceId} />)
+  const time = (await screen.findByRole('link')).querySelector('time')
+  expect(time?.dateTime).toBe(completed.created_at)
+  expect(time?.textContent).toMatch(/\d+ Dec 2026.*\d+:\d+/)
+})
+
+test('a stale tab cannot list a replacement workspace under the previous identity', async () => {
+  const fetch = transport().mockResolvedValueOnce(new Response(null, { status: 412 }))
+  render(<History revision={0} workspaceId={workspaceId} />)
+  expect((await screen.findByRole('alert')).textContent).toContain('Workspace changed')
+  expect(fetch.mock.calls[0]?.[0]).toContain('workspace_id=' + workspaceId)
+})
+
+test('upload capacity errors preserve the selection and show retry advice', async () => {
+  transport().mockResolvedValueOnce(Response.json({
+    error: { code: 'UPLOAD_BUSY', message: 'Uploads are busy. Retry with the same file.' },
+  }, { status: 503 }))
+  render(<NewImport workspaceId={workspaceId} />)
+  fireEvent.change(screen.getByLabelText('CSV file'), { target: { files: [file] } })
+  fireEvent.click(screen.getByText('Upload & preview'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Retry with the same file')
+  expect(screen.getByText('demo.csv')).toBeTruthy()
 })

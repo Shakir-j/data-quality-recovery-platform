@@ -1,5 +1,5 @@
 export type Workspace = { id: string; created_at: string; expires_at: string }
-export type Problem = 'storage' | 'offline' | 'expired' | 'unexpected' | 'cookies'
+export type Problem = 'storage' | 'offline' | 'expired' | 'unexpected' | 'cookies' | 'changed'
 
 export class ConnectionError extends Error {
   constructor(public problem: Problem) { super(problem) }
@@ -18,7 +18,8 @@ export async function request(path: string, method = 'GET', upload?: { file: Fil
       cache: 'no-store',
     })
     if (response.status === 401) throw new ConnectionError('expired')
-    if (response.status === 503) throw new ConnectionError('storage')
+    if (response.status === 412) throw new ConnectionError('changed')
+    if (response.status === 503 && !upload) throw new ConnectionError('storage')
     if ([502, 504].includes(response.status)) throw new ConnectionError('offline')
     if (!response.ok) {
       const data = await response.json().catch(() => null)
@@ -50,14 +51,17 @@ export async function connect(resume: boolean): Promise<Workspace> {
   return response.json()
 }
 
-export async function revoke() {
-  await request('/session', 'DELETE')
+export async function revoke(workspaceId: string) {
+  await request('/session?workspace_id=' + workspaceId, 'DELETE')
 }
 
 export class ApiError extends Error {}
 
+export const workspaceChanged = 'Workspace changed in another tab. Reload before continuing.'
+
 export function problemText(error: unknown) {
   if (error instanceof ApiError) return error.message
+  if (error instanceof ConnectionError && error.problem === 'changed') return workspaceChanged
   if (error instanceof ConnectionError && error.problem === 'expired') return 'Session expired. Reload to open a new workspace.'
   return 'Connection lost. Check the local services and try again.'
 }

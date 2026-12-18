@@ -1,4 +1,8 @@
+import asyncio
+import csv
 from datetime import timedelta
+from io import StringIO
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -6,7 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
 
 from app.csv_input import CHUNK, GROUP, digest
-from app.database import chunks, imports, jobs, receipts, versions
+from app.database import chunks, imports, jobs, receipts, versions, workspaces
 from app.worker import claim, prepare, process, publish
 from test_sessions import SESSION, browser, db, isolated, settings
 
@@ -21,6 +25,72 @@ def upload(client, data=CSV, key=None, name="test.csv"):
 
 def factory_for(conn):
     return sessionmaker(bind=conn, join_transaction_mode="create_savepoint")
+
+
+def test_replay_before_parsing(settings, db, monkeypatch):
+    with browser(settings, db) as client:
+        client.post(SESSION)
+        key = uuid4()
+        draft = upload(client, key=key)
+        assert draft.status_code == 201
+        assert upload(client, b'"unfinished', key).status_code == 409
+        monkeypatch.setattr("app.imports.inspect_csv", lambda data: pytest.fail("parsed a retry"))
+        retry = upload(client, key=key)
+        assert retry.status_code == 200 and retry.json() == draft.json()
+
+
+def test_expiry_during_publication(settings, db):
+    factory = factory_for(db)
+    with browser(settings, db) as client:
+        client.post(SESSION)
+        path = URL + "/" + upload(client).json()["id"]
+        client.post(path + "/start")
+        job = claim(factory)
+
+        # Simulate the clock crossing expiry after the initial lock, without sleeping.
+        def expire(conn, cursor, statement, parameters, context, many):
+            if context.isinsert and context.compiled.statement.table.name == versions.name:
+                conn.execute(workspaces.update().where(workspaces.c.id == job.workspace_id).values(
+                    created_at=sa.func.now() - timedelta(days=2),
+                    expires_at=sa.func.now() - timedelta(days=1)))
+
+        sa.event.listen(db, "after_cursor_execute", expire)
+        try:
+            process(factory, job)
+        finally:
+            sa.event.remove(db, "after_cursor_execute", expire)
+        assert db.scalar(sa.select(sa.func.count()).select_from(versions)) == 0
+        assert db.execute(sa.select(jobs.c.checkpoint, jobs.c.processed, jobs.c.rejected)).one() == (0, 0, 0)
+
+
+def test_orders_sample(settings, db):
+    sample = Path(__file__).resolve().parents[2] / "data" / "samples" / "orders-100.csv"
+    raw = sample.read_bytes()
+    header, *expected = csv.reader(StringIO(raw.decode("utf-8"), newline=""))
+    factory = factory_for(db)
+    with browser(settings, db) as client:
+        client.post(SESSION)
+        draft = upload(client, raw, name=sample.name).json()
+        assert draft["columns"] == header and len(header) == 8
+        assert draft["total"] == len(expected) == 100
+        assert draft["preview"] == expected[:8] and draft["preview"][0][0] == "000001"
+        path = URL + "/" + draft["id"]
+        assert client.post(path + "/start").status_code == 202
+        process(factory, claim(factory))
+        item = client.get(URL).json()["items"][0]
+        assert item["id"] == draft["id"] and item["status"] == "completed"
+        assert item["processed"] == 100 and item["rejected"] == 0
+        rows = []
+        for offset in range(0, 100, 20):
+            page = client.get(path + "/results", params={"offset": offset, "limit": 20}).json()
+            assert page["total"] == 100 and len(page["items"]) == 20
+            rows.extend(page["items"])
+        assert [row["ordinal"] for row in rows] == list(range(1, 101))
+        assert [row["fields"] for row in rows] == expected
+        assert b"".join(db.scalars(sa.select(chunks.c.payload).order_by(chunks.c.sequence))) == raw
+        export = client.get(path + "/export")
+        assert export.status_code == 200 and "attachment" in export.headers["content-disposition"]
+        assert list(csv.reader(StringIO(export.text, newline=""))) == [header, *expected]
 
 
 def test_roundtrip(settings, db):
@@ -69,6 +139,21 @@ def test_roundtrip(settings, db):
                                   b'"003",""\r\n"005","\'=2+2"\r\n')
 
 
+def test_stale_tab_cannot_use_replacement_workspace(settings, db):
+    with browser(settings, db) as client:
+        previous = client.post(SESSION).json()["id"]
+        assert client.delete(SESSION).status_code == 204
+        current = client.post(SESSION).json()["id"]
+        stale = {"workspace_id": previous}
+        assert client.get(URL, params=stale).status_code == 412
+        assert client.post(URL, params={**stale, "filename": "stale.csv"}, content=CSV,
+                           headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
+                           ).status_code == 412
+        assert client.delete(SESSION, params=stale).status_code == 412
+        assert client.get(SESSION).json()["id"] == current
+        assert client.get(URL, params={"workspace_id": current}).json()["total"] == 0
+
+
 def test_ownership(settings, db):
     with browser(settings, db) as a, browser(settings, db) as b:
         a.post(SESSION)
@@ -85,6 +170,20 @@ def test_ownership(settings, db):
             assert denied.status_code == 404 and item["id"] not in denied.text
         a.delete(SESSION)
         assert a.get(path + "/export").status_code == 401
+
+
+def test_busy_upload_can_retry_without_a_storage_error(settings, db):
+    with browser(settings, db) as client:
+        client.post(SESSION)
+        client.app.state.uploads = asyncio.Semaphore(0)
+        key = uuid4()
+        response = upload(client, key=key)
+        assert response.status_code == 503
+        error = response.json()["error"]
+        assert error["code"] == "UPLOAD_BUSY" and error["retryable"]
+        assert client.get(URL).json()["total"] == 0
+        client.app.state.uploads.release()
+        assert upload(client, key=key).status_code == 201
 
 
 def test_ingress_limits(settings, db):
