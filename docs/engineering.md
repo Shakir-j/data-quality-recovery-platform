@@ -17,11 +17,62 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-Milestones 1, 2 and 3 are complete and approved. Milestones 4–12 are pending. A local 100,000-record run remains a measurement target.
+Milestones 1–4 are complete and approved. Milestones 5–12 are pending. A local 100,000-record run remains a future measurement target beyond the current input cap.
 
 ### Version-control checkpoints
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
+
+## Milestone 4 · Schema and validation
+
+[Demo and API runbook](../README.md#reproduce-the-validation-demo) · [Validation contract and bounds](design.md#validation-contract) · [Expected results and failure injection](../backend/tests/test_schema_api.py)
+
+### Decisions, defects and interview lessons
+
+| Problem and consequence | Decision and trade-off | Evidence and prevention |
+|---|---|---|
+| The old worker required one global settings object. Replacing it for every draft would reinterpret earlier jobs. | Preserve structural mode. Bind a new job to a saved configuration digest and separately check processor compatibility. | A real older import reopened with structural results. Legacy tests recreate original settings. Keep both contracts in regression tests. |
+| Concurrent tabs could overwrite a reviewed schema or queue different rules. | Compare the expected digest while holding the workspace lock, then freeze in the job transaction. This serializes short writes within a workspace. | Competing updates returned 200 and 409. Repeated starts returned 202 for one job. Test stale writes and direct database mutations. |
+| A column array shared the invalid total's name. A key collision could hide one metric and overcount bad rows. | Separate the scalar invalid count, per-column affected sets and per-rule counts. Count each affected column only once per record. | Assert 2 + 8 = 10, 11 findings and the entire column vector against hand-written expectations. Keep different units separate. |
+| Storing repeated explanations per field could produce millions of inserts and duplicate sensitive values. | Store one bounded array per invalid version and resolve rule IDs from the frozen configuration. This needs a stable dictionary and a membership index. | The wide workload retained all 640,000 IDs and found the last row. A separate regression checks 192 simultaneous failures on one record. Review the 200-key bound when adding rules. |
+| A partial transaction could advance progress past lost findings. | Insert outcomes and arrays, merge counts and advance the checkpoint together. Replay from logical boundaries instead of resuming at physical newlines. | A forced insert failure left zero rows, no profile and checkpoint zero. Two interruptions and stale publishes reproduced the reference result. Keep failure injection isolated. |
+| Comparing only the entered bounds missed empty precision domains. Checking each comparison independently missed strict cycles. | Check possible decimal coefficients at each allowed scale and compute reachability among up to eight ordering rules. Reject strict cycles while allowing equality cycles. A general constraint solver would add complexity. | Tests include decimal gaps, one-sided number and date limits, reversed duplicates and three-column cycles. Recheck representable values whenever a type changes. |
+| The first CSV expectation treated a negative quantity as unescaped. A generic size error also described a schema as a CSV. | Keep spreadsheet protection and compare decoded JSON separately. Distinguish oversized schema requests from file uploads. | Downloaded CSVs protected negative and formula prefixes while JSON retained originals. A 131,073-byte schema returns 413 with a schema-specific error. |
+
+### Verification before interruption
+
+The migration from 0002_csv preserved the existing workspace count, nine imports, nine jobs, 12,504 record versions and the checked aggregate fingerprint. A fresh isolated PostgreSQL 18 database migrated cleanly. Concurrent configuration writes and starts were tested with real requests. The frontend passed 24 tests. The following local single runs were recorded before the interruption.
+
+| Rows × fields | Input bytes | Upload through queue, s | Queue to observed completion, s | Database growth, bytes | Findings |
+|---|---:|---:|---:|---:|---:|
+| 100 × 8 | 4,833 | 0.077 | 0.904 | 32,768 | 0 |
+| 1,000 × 8 | 48,033 | 0.135 | 0.499 | 360,448 | 0 |
+| 10,000 × 8 | 480,033 | 0.156 | 1.888 | 2,539,520 | 0 |
+| 10,000 × 64 | 1,280,502 | 0.244 | 4.810 | 28,540,928 | 640,000 |
+
+The first three files used date ordering and sum checks. The wide case supplied text to 64 integer columns. The last filtered result was ordinal 10,000. JSON export plus local client parsing took 0.716 s. API and worker shared one logical CPU with one Polars thread. The two Python processes peaked at 108.6 and 133.6 MiB working set with cumulative CPU times of 6.09 and 2.97 seconds. The isolated database had a 0.5 CPU quota, 256 MiB memory and 16 connections. Its post-run sample was 78.84 MiB and 0.07% CPU. Database growth reflects allocation. Worker polling can dominate short runs. These observations give no production throughput guarantee.
+
+### Verification after resuming
+
+- Restored the existing volume and checked `0003_validation` before launching. Reopened the saved synthetic draft at a 390 × 844 browser viewport. Confirmed it, inspected affected rows and checked filtering and pagination. The desktop view showed the two valid IDs. Compared both actual CSV downloads and the JSON report against the source and independent expectations. Verified the clean fixture (2/2), orders (100/100), history after reload and the historical structural view. No physical phone test.
+- Final regression after tightening configuration checks and error feedback passed **89 Pytest + 24 Vitest = 113** (baseline 46 + 17). TypeScript, source parity for 21 frontend inputs, production build, Alembic drift, offline uv lock and installed dependency checks and npm dependency tree passed. The final server-only edits affect configuration acceptance and feedback. The workload table was retained without another stress run.
+- The 602-row test uses multiline values, rolls back a failed findings insert, interrupts after 250 and 500 and rejects each stale attempt. Attempt three matches every ordinal, original field, outcome, summary, CSV byte and report after excluding the intentionally different import ID. It has 301 findings.
+- After reloading, the dashboard returned 200 and both health endpoints passed. All 12 jobs completed with 12,616 record versions. The three validation jobs had 104 valid and eight invalid records combined. A local idle sample measured 336.9 MiB summed working set for the launcher, app and Vite processes and about 0.05% CPU across the machine's logical processors. PostgreSQL used 74.2 MiB and 0.04% CPU. Free disk was 160.62 GiB and available RAM was 1.32 GiB. This is a shared-machine snapshot. Avoid large parallel downloads or stress runs when free memory is low.
+
+Remaining limits include bounded CSV input, one active worker, buffered downloads, no cleanup of expired data, no proof of all combinations of business constraints and no production load or device matrix. Reconciliation and corrections are future work.
+
+### Milestone 4 acceptance review · rule preservation
+
+Manual testing found 10 findings instead of 11 after setting a Decimal minimum of 1 and switching to Integer. Inspection of the frozen synthetic configurations confirmed that the minimum was absent. The editor rebuilt the field with only shared settings. The engine correctly applied the saved schema. Record 2 already failed customer and date checks, so the pass percentage could not reveal this loss.
+
+The [editor regression test](../frontend/tests/Validation.test.tsx) checks that the minimum survives the type change, appears in the review and travels in the saved configuration before confirmation. The [API tests](../backend/tests/test_schema_api.py) compare the demo with and without the minimum through worker processing and check the complete configuration against hand-written expectations.
+
+- Reproduced the empty minimum in a failing UI test before changing the handler. Carry compatible numeric bounds as exact text to avoid rounding large integers. Show active rules while collapsed, identify incompatible settings, keep broken comparisons editable and block saving until repaired. The review opens at the heading so the user sees the rules before confirmation.
+- Direct requests also exposed impossible comparisons across disjoint bounds and a required 1/0 Boolean with both values marked missing. Reject these at save time without changing historical replay. Reuse the authorized workspace and loaded definition within each request to avoid repeated database reads.
+- Live checks with identical source data reproduced 10 findings without the minimum and 11 with it. The browser type-change workflow produced 11 too. All three runs had 2 valid, 8 invalid and 20% pass. Record 2 had two, three and three findings respectively. Verified per-record expectations, original fields, both CSVs, the JSON report, filtering, pagination, history and the review layout on desktop and a 390 × 844 viewport.
+- The 113-test baseline grew to 121 passing tests (91 backend, 30 frontend). Regression coverage includes the full edit/save/confirm sequence, exact large bounds, fractional limits, cross-rule repair, incompatible lists and dates, empty Integer intervals, the control import and direct API rejection. TypeScript, production build, dependency and schema checks passed. The worker's record-processing path did not change, so the earlier workload measurements still apply.
+
+**Interview lesson.** Compare the saved input contract, the engine's output and the displayed result separately. Test transitions between form states as well as final values. Track failure counts independently of affected-record counts.
 
 ## Milestone 3 · Local CSV ingestion and recovery
 

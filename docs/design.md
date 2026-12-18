@@ -1,6 +1,6 @@
 # Approved product and engineering decisions
 
-The local application provides session-isolated CSV drafts, durable processing jobs, checkpoint recovery, structural outcomes and CSV export alongside the dashboard and health checks. See [the engineering log](engineering.md) for verification results. The following sections describe the intended product and its design requirements, including work planned for future milestones.
+Milestones 1–4 are complete and approved. The local application provides session-isolated CSV drafts, durable processing jobs, checkpoint recovery, schema review, validation, quarantine and export alongside the dashboard and health checks. See [the engineering log](engineering.md) for verification results. Milestones 5–12 are pending, including duplicate reconciliation, corrections and machine learning.
 
 ## Planned scope
 
@@ -19,7 +19,35 @@ Defer upload resumption, fuzzy matching, continuous streaming, full rollback, ad
 
 ## Current CSV implementation
 
-An upload is a durable draft. The draft, immutable bytes and upload receipt share a transaction. Confirmation creates the single job. Its existence defines submission, so there is no independent submitted flag that can disagree with the queue. A preview has no job. One worker normally claims one import at a time. PostgreSQL keeps the current attempt, progress and counts on the job. The API derives interruption from an expired lease. Each committed group stores original field strings and one structural outcome per ordinal. Validation and correction revisions remain future work.
+An upload is a durable draft. The draft, immutable bytes and upload receipt share a transaction. Confirmation creates the single job. Its existence defines submission, so there is no independent submitted flag that can disagree with the queue. A preview has no job. One worker normally claims one import at a time. PostgreSQL keeps the current attempt, progress and counts on the job. The API derives interruption from an expired lease. Each committed group stores original field strings and one outcome per ordinal. Correction revisions remain future work.
+
+## Validation contract
+
+**Interpretation.** The parser counts logical data records, so a quoted newline does not move the next record number. Suggestions consider the first 200 records, skip wrong widths and empty cells, and show up to three distinct examples per column. All populated examples must parse. Uncertain dates, obvious identifier labels, leading zeros, long or fixed-width distinct integers, 0/1 ambiguity, sparse evidence and mixed types favor text. This heuristic can miss identifiers. Review it on every import. The original bytes and original field strings stay independent of typed comparisons.
+
+| Setting | Meaning |
+|---|---|
+| Missing | Optionally trim outer whitespace for checks. Empty text or one of up to eight exact, case-sensitive markers counts as missing. Only required missing values fail. Optional missing values skip other checks. |
+| String | Length in Unicode code points up to 4,096. Optional ASCII digits or ASCII alphanumeric format. Up to 32 allowed values. Matching is exact or uses Unicode case folding. Markers and list entries are nonempty, at most 128 characters each. |
+| Integer, decimal | Optional sign, ASCII digits, optional decimal fraction for decimals only. Up to 38 digits in the original number. No grouping, exponent, rounding or binary floats. Decimal precision limits significant digits including trailing fractional zeros. Scale limits written fractional places. These are maxima, so precision 6 and scale 2 allow 123456 or 1234.56. |
+| Boolean | Pick true/false, yes/no or 1/0. Letter case is ignored. Inference suggests only the first pair. |
+| Date, date and time | Real calendar dates in YYYY-MM-DD, DD/MM/YYYY or MM/DD/YYYY, one format per column. Time requires YYYY-MM-DD followed by T or one space and HH:mm:ss. Wall time only, no fractional seconds, offset or timezone conversion. |
+| Bounds | Numeric or temporal minimum and maximum in the selected format, inclusive by default. Each may be exclusive. A positive quantity can use an exclusive minimum of zero. |
+| Comparisons | Up to eight. Use distinct indices, target first. Equality uses interpreted values of like types or mixed numbers. Category case folding affects list membership only. Order numbers or matching temporal types. A sum compares the target to 2–8 numeric components with 90-digit decimal arithmetic. Missing or failing fields skip dependent comparisons. |
+
+The server rejects unsupported combinations, reversed or empty bounds, duplicate comparisons and impossible ordering cycles. It does not solve every possible combination of sums, ranges and categories. Pydantic checks configuration once per load. A reusable validator compiles bounds, allowed sets and explanations. Polars measures widths and literal empty counts in groups. Python applies exact business rules to each row. A wrong width produces only `row.WIDTH`. Ambiguous record boundaries reject the file.
+
+**Editing.** A type change retains required status, trim and missing markers. Integer and Decimal share exact whole-number boundaries and their inclusive or exclusive flags. Integer conversion strips only an all-zero fractional suffix and reports the notation change. Fractional limits are removed with an explanation, never rounded. Incompatible type-specific options are reported beside the column and during the same review session. Changing a date format clears its bounds with a warning to avoid reinterpreting ambiguous dates. Comparisons remain editable and incompatible ones block saving. Review the displayed saved configuration before starting. Notices are transient.
+
+**Confirmation.** A draft saves expanded settings in `import_configs`. SHA-256 covers compact sorted-key JSON of the parser contract and configuration including ordered columns, markers, rules and normalization. An update compares the current digest or explicit null under the workspace lock. The start transaction checks the submitted digest and binds it to the only job. The foreign key and triggers protect that binding. New rules require another import. The parser settings fingerprint and processor compatibility check protect replay separately. Historical `structure-v1` jobs have a null config digest and retain processed/wrong_width outcomes. New imports use `validation-v1`. Never change the meaning of a frozen rule ID without a compatible processor or migration.
+
+**Publication.** On each claim verify immutable bytes, parser settings, header and frozen configuration. Replay logical records through the checkpoint. Publish at most 250 records, their issue arrays, profile changes, counters and checkpoint in one transaction guarded by workspace, attempt, lease and expected checkpoint. Lease expiry after 15 seconds permits another claim, with five attempts maximum. A lost owner cannot advance progress. Interrupted groups roll back. Completed groups stay visible to recovery. Only complete jobs expose results and downloads.
+
+**Metrics.** Total equals valid plus invalid. Pass percentage is 100 × valid / total rounded to two decimal places. Any finding quarantines that record logically. Missing includes optional values in correctly sized rows. Invalid by column counts a record once for each affected column including comparison participants. Width errors have no column assignment. Findings count every occurrence by rule, so neither column counts nor rule counts are additive record counts.
+
+**Storage and bounds.** Alembic `0003_validation` adds the configuration, nullable job digest and profile, version outcomes and the findings relation. Foreign keys bind each array to its import, workspace and record version. The outcome index supports ordered filters. A PostgreSQL GIN index supports issue membership. One key such as `c2.MINIMUM` or `x1.SUM` points into the summary dictionary by zero-based column or comparison index. Joined pages avoid a query per record. The dictionary is reconstructed from the frozen schema. The [API and example](../README.md#csv-api) explain how to resolve the keys.
+
+One field can fail at most three checks together, such as range, precision and scale. A conservative ceiling is 64 × 3 + 8 = 200 IDs per row, 50,000 per group and two million per 10,000-row file. The database rejects oversized arrays. No failures are dropped. A findings page holds at most 50 rows. Downloads read batches and buffer one complete response for count verification, so large concurrent downloads can multiply memory use. The JSON report retains raw invalid values, CSV applies spreadsheet protection and a short invalid row stays short. Storage growth and expired data need retention controls before public use.
 
 ## Correctness rules for the full design
 
