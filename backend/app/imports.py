@@ -18,7 +18,7 @@ from .csv_input import (CHUNK, MAX_BYTES, SETTINGS, InvalidCSV, check_name, dige
                         inspect_csv, settings_digest, spreadsheet_cell)
 from .database import chunks, configs, findings, imports, jobs, receipts, versions, workspaces
 from .sessions import identity
-from .job_state import stale
+from .job_state import MAX_ATTEMPTS, stale
 from .reconciliation import relationship
 from .validation import RECONCILIATION, Schema, Strict, VALIDATION, Validator, infer
 
@@ -43,6 +43,7 @@ class Summary(BaseModel):
 
 
 class Detail(Summary):
+    attempt_limit: int = MAX_ATTEMPTS
     columns: list[str]
     preview: list[list[str]]
     fingerprint: str
@@ -201,12 +202,16 @@ Limit = Annotated[int, Query(ge=1, le=50)]
 
 @router.get("")
 def history(request: Request, offset: Offset = 0, limit: Limit = 10,
-            workspace_id: UUID | None = None, completed_only: bool = False) -> History:
+            workspace_id: UUID | None = None, completed_only: bool = False,
+            recovery_only: bool = False) -> History:
     with request.app.state.session() as db:
         workspace = owner(request, db, expected=workspace_id)
         query = select_imports(workspace).order_by(imports.c.created_at.desc(), imports.c.id.desc())
         if completed_only:
             query = query.where(jobs.c.status == "completed")
+        if recovery_only:
+            query = query.where(sa.or_(stale(), jobs.c.status.in_(("interrupted", "failed")),
+                                       jobs.c.attempt > 1, jobs.c.rejected > 0))
         total = db.scalar(sa.select(sa.func.count()).select_from(query.order_by(None).subquery()))
         return History(items=list(db.execute(query.limit(limit).offset(offset)).mappings()), total=total)
 

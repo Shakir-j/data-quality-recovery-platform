@@ -35,6 +35,28 @@ test('rejects empty or non-CSV selections before connecting', () => {
   expect(fetch).not.toHaveBeenCalled()
 })
 
+test.each([
+  ['queued', 0, 'Waiting for the local worker'],
+  ['interrupted', 1, 'retry automatically'],
+  ['interrupted', 5, 'No retries remain'],
+  ['running', 2, 'Recovery in progress'],
+  ['failed', 5, 'Partial results cannot be downloaded'],
+] as const)('explains %s attempt %i without downloads', async (status, attempt, text) => {
+  transport().mockResolvedValue(Response.json({ ...draft, status, attempt, attempt_limit: 5,
+    total: 1000, checkpoint: attempt ? 250 : 0 }))
+  render(<ImportView id={draft.id} />)
+  expect(await screen.findByText(new RegExp(text))).toBeTruthy()
+  if (attempt) expect(screen.getByText(new RegExp('Attempt ' + attempt + ' of 5 · 250 records saved'))).toBeTruthy()
+  expect(screen.queryByText('Download CSV')).toBeNull()
+})
+
+test('recovery history requests scoped records and identifies completed retries', async () => {
+  const fetch = transport().mockResolvedValue(Response.json({items: [{...completed, attempt: 2}], total: 1}))
+  render(<History revision={0} workspaceId={workspaceId} recovery />)
+  expect(await screen.findByText('Recovered')).toBeTruthy()
+  expect(fetch.mock.calls[0]?.[0]).toContain('workspace_id=' + workspaceId + '&recovery_only=true')
+})
+
 test('file retry retains the submission key and sends the original file', async () => {
   location.hash = '/new'
   const fetch = transport().mockRejectedValueOnce(new Error('offline'))

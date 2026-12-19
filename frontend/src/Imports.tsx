@@ -16,23 +16,29 @@ export function Timestamp({ value }: { value: string }) {
 }
 
 function State({ item }: { item: ImportItem }) {
-  return <span className={'badge ' + item.status}>{item.status === 'preview' ? 'Ready to start' : item.status}</span>
+  const label = item.status === 'preview' ? 'Ready to start'
+    : item.attempt > 1 && item.status === 'running' ? 'Recovering'
+    : item.attempt > 1 && item.status === 'completed' ? 'Recovered' : item.status
+  return <span className={'badge ' + item.status}>{label}</span>
 }
 
 function historyActive(page: Page<ImportItem>) {
   return page.items.some(ongoing)
 }
 
-export function History({ revision, workspaceId, completed = false }: { revision: number; workspaceId: string; completed?: boolean }) {
+export function History({ revision, workspaceId, completed = false, recovery = false }: {
+  revision: number; workspaceId: string; completed?: boolean; recovery?: boolean
+}) {
   const [offset, setOffset] = useState(0)
+  const filter = recovery ? '&recovery_only=true' : completed ? '&completed_only=true' : ''
   const { data, feedback } = useData<Page<ImportItem>>('/imports?limit=8&offset=' + offset +
-    '&workspace_id=' + workspaceId + (completed ? '&completed_only=true' : ''), revision, historyActive)
+    '&workspace_id=' + workspaceId + filter, revision, historyActive)
   return <section className="card imports" aria-labelledby="history-title">
-    <div className="card-heading"><Icon name="history" size={20} /><h2 id="history-title">{completed ? 'Completed imports' : 'Import history'}</h2></div>
+    <div className="card-heading"><Icon name="history" size={20} /><h2 id="history-title">{recovery ? 'Imports to review' : completed ? 'Completed imports' : 'Import history'}</h2></div>
     {feedback || (data && (data.total === 0 ?
       <div className="empty"><img src="/empty.svg" width="308" height="152" alt="" />
-        <h3>{completed ? 'No completed imports yet' : 'No imports yet'}</h3>
-        <p>{completed ? 'Finish a draft to see results here.' : 'Start a new import to preview your first CSV file.'}</p></div> :
+        <h3>{recovery ? 'No interruptions or findings' : completed ? 'No completed imports yet' : 'No imports yet'}</h3>
+        <p>{recovery ? 'Check import history for current progress.' : completed ? 'Finish a draft to see results here.' : 'Start a new import to preview your first CSV file.'}</p></div> :
       <>
         <div className="list-header history-grid" aria-hidden="true">
           <span>File</span><span>Records</span><span>Status</span><span>Uploaded</span>
@@ -191,9 +197,15 @@ export function ImportView({ id }: { id: string }) {
       {!draft && <div aria-live="polite">
         <progress aria-label="Records checked" value={item.checkpoint} max={item.total} />
         <p>{progress} checked · {pages(item.processed)} {validation ? "valid" : "processed"} · {pages(item.rejected)} {validation ? "invalid" : "field count mismatches"}</p>
-        {item.attempt > 1 && <p>Processing attempt {item.attempt} · Resumed from the saved checkpoint.</p>}
-        {item.status === 'interrupted' && <p>Interrupted. The worker will resume automatically when available.
-          If this persists, restart the local launcher.</p>}
+        {item.attempt > 0 && (!done || item.attempt > 1) && <p>Attempt {item.attempt}
+          {item.attempt_limit && <> of {item.attempt_limit}</>} · {pages(item.checkpoint)} records saved.
+          {done && ' Recovery complete.'}</p>}
+        {item.status === 'running' && item.attempt > 1 && <p>Recovery in progress. Saved records are kept.</p>}
+        {item.status === 'interrupted' && <p className="notice">
+          {item.attempt_limit && item.attempt >= item.attempt_limit
+            ? 'No retries remain. Waiting for the worker to confirm the final status.'
+            : 'Processing paused. The worker will retry automatically when available. No need to upload again.'}</p>}
+        {item.status === 'failed' && <p>Processing stopped. Partial results cannot be downloaded.</p>}
         {item.status === 'queued' && <p>Waiting for the local worker. You can return to history.
           If this persists, check the local launcher.</p>}
         {item.error && <Feedback message={item.error} />}

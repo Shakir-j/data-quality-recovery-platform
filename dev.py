@@ -140,7 +140,7 @@ def serve():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["db", "migrate", "start", "stop", "test", "web",
-                                           "api-test", "benchmark"])
+                                           "api-test", "benchmark", "recovery-demo"])
     action = parser.parse_args().action
     if not PYTHON.exists() or not (WEB / "node_modules").is_dir():
         raise SystemExit("Missing private dependencies. See README.md.")
@@ -160,6 +160,10 @@ def main():
         web_checks()
     if action == "benchmark":
         run(PYTHON, "-B", "check_recovery.py", cwd=BACKEND, env=backend_env())
+    if action == "recovery-demo":
+        sync_web()
+        run("npm.cmd", "--prefix", WEB, "run", "build")
+        run(PYTHON, "-B", "check_restart.py", "--demo", WEB, cwd=BACKEND, env=backend_env())
 
 
 if __name__ == "__main__":

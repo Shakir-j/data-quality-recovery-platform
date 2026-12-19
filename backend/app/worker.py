@@ -10,11 +10,11 @@ from sqlalchemy.orm import sessionmaker
 from .config import Settings
 from .csv_input import GROUP, SETTINGS, InvalidCSV, digest, records, settings_digest
 from .database import chunks, configs, findings, imports, jobs, make_engine, versions, workspaces
-from .job_state import stale
+from .job_state import LEASE, LIMIT_MESSAGE, MAX_ATTEMPTS, retry_due, stale
 from .reconciliation import reconcile
 from .validation import RECONCILIATION, Schema, VALIDATION, Validator
 
-MAX_ATTEMPTS = 5
+RENEW_AFTER = LEASE.total_seconds() / 3
 
 
 def active():
@@ -25,7 +25,7 @@ def active():
 def claim(factory, import_id=None):
     with factory.begin() as db:
         query = (sa.select(jobs).join(workspaces, active())
-                 .where(sa.or_(jobs.c.status == "queued", stale()))
+                 .where(sa.or_(jobs.c.status == "queued", stale(), retry_due()))
                  .order_by(jobs.c.updated_at, jobs.c.import_id).limit(1)
                  .with_for_update(of=jobs, skip_locked=True))
         if import_id is not None:
@@ -33,19 +33,62 @@ def claim(factory, import_id=None):
         job = db.execute(query).mappings().first()
         if not job:
             return None
-        update = jobs.update().where(jobs.c.import_id == job.import_id)
+        update = jobs.update().where(jobs.c.import_id == job.import_id,
+                                     jobs.c.workspace_id == job.workspace_id, sa.exists().where(active()))
         if job.attempt >= MAX_ATTEMPTS:
-            db.execute(update.values(status="failed", error="Retry limit reached. Start a new import."))
+            db.execute(update.values(status="failed", error=LIMIT_MESSAGE,
+                                     updated_at=sa.func.clock_timestamp()))
             return None
         return db.execute(update.values(status="running", attempt=job.attempt + 1,
                                         updated_at=sa.func.clock_timestamp(), error=None)
-                          .returning(jobs)).mappings().one()
+                          .returning(jobs)).mappings().first()
 
 
 def owned(job, checkpoint):
     return sa.and_(jobs.c.import_id == job.import_id, jobs.c.workspace_id == job.workspace_id,
                    jobs.c.attempt == job.attempt, jobs.c.checkpoint == checkpoint,
+                   jobs.c.config_digest.is_not_distinct_from(job.config_digest),
                    jobs.c.status == "running", ~stale())
+
+
+def lock_workspace(db, job):
+    return db.scalar(sa.select(workspaces.c.id).where(
+        workspaces.c.id == job.workspace_id, workspaces.c.status == "active",
+        workspaces.c.expires_at > sa.func.clock_timestamp()).with_for_update())
+
+
+def renew(factory, job, checkpoint):
+    # Only the job is locked. Never resurrect an expired lease.
+    with factory.begin() as db:
+        return db.execute(jobs.update().where(owned(job, checkpoint), sa.exists().where(active()))
+                          .values(updated_at=sa.func.clock_timestamp())).rowcount == 1
+
+
+def stop_attempt(factory, job, checkpoint, message=None):
+    """A transient interruption schedules a new claim. Permanent failures stay terminal."""
+    if message is None and job.attempt >= MAX_ATTEMPTS:
+        message = LIMIT_MESSAGE
+    with factory.begin() as db:
+        if not lock_workspace(db, job):
+            return False
+        return db.execute(jobs.update().where(owned(job, checkpoint), sa.exists().where(active()))
+                          .values(status="failed" if message else "interrupted", error=message,
+                                  updated_at=sa.func.clock_timestamp())).rowcount == 1
+
+
+def transient(exc):
+    if isinstance(exc, (sa.exc.TimeoutError, ConnectionError, TimeoutError)):
+        return True
+    if not isinstance(exc, sa.exc.DBAPIError):
+        return False
+    code = getattr(exc.orig, "sqlstate", None)
+    if exc.connection_invalidated:
+        return True
+    if not code:
+        return isinstance(exc, (sa.exc.OperationalError, sa.exc.InterfaceError))
+    return code.startswith("08") or code in {
+        "40001", "40003", "40P01", "55P03", "57014", "57P01", "57P02", "57P03", "53300",
+    }
 
 
 def prepare(rows, job, start, width):
@@ -72,13 +115,11 @@ def merge_profile(previous, delta):
 def publish(factory, job, checkpoint, group, final, validation=None):
     with factory.begin() as db:
         # Acquire the workspace before the job, including at the final commit.
-        ws = db.scalar(sa.select(workspaces.c.id).where(
-            workspaces.c.id == job.workspace_id, workspaces.c.status == "active",
-            workspaces.c.expires_at > sa.func.clock_timestamp()).with_for_update())
+        ws = lock_workspace(db, job)
         condition = owned(job, checkpoint)
-        current = db.execute(sa.select(jobs.c.profile, jobs.c.config_digest)
+        current = db.execute(sa.select(jobs.c.profile)
                              .where(condition).with_for_update()).first() if ws else None
-        if not current or current.config_digest != job.config_digest:
+        if not current:
             return False
         if bool(job.config_digest) != (validation is not None):
             raise InvalidCSV("Missing validation configuration.")
@@ -105,8 +146,55 @@ def publish(factory, job, checkpoint, group, final, validation=None):
     return True
 
 
+def verify_prefix(db, job, item, schema):
+    """On reclaim, check the durable prefix before skipping logical records."""
+    if not job.checkpoint and job.attempt == 1:
+        return
+    rows = sa.select(versions.c.outcome, sa.func.count(), sa.func.max(versions.c.ordinal)).where(
+        versions.c.import_id == job.import_id, versions.c.workspace_id == job.workspace_id
+    ).group_by(versions.c.outcome)
+    counts = {name: (n, last) for name, n, last in db.execute(rows)}
+    if schema and schema.business_key is not None:
+        expected = dict(accepted=job.processed - job.duplicates - job.conflicts,
+                        duplicate=job.duplicates, conflict=job.conflicts, invalid=job.rejected)
+    elif schema:
+        expected = dict(valid=job.processed, invalid=job.rejected)
+    else:
+        expected = dict(processed=job.processed, wrong_width=job.rejected)
+    # Positive unique ordinals, count and maximum together prove contiguity.
+    if (job.checkpoint >= item.total or job.checkpoint % GROUP
+            or {k: n for k, (n, _) in counts.items()} != {k: n for k, n in expected.items() if n}
+            or any(last > job.checkpoint for _, last in counts.values())):
+        raise InvalidCSV("Saved progress is inconsistent. Start a new import.")
+    if schema and job.checkpoint:
+        affected, issues = db.execute(sa.select(
+            sa.func.count(), sa.func.sum(sa.func.cardinality(findings.c["keys"]))
+        ).where(findings.c.import_id == job.import_id)).one()
+        if (not job.profile or affected != job.rejected
+                or (issues or 0) != sum(job.profile["counts"].values())):
+            raise InvalidCSV("Saved findings are inconsistent. Start a new import.")
+
+
+def committed(factory, job, end, final):
+    # Use a fresh transaction after an uncertain commit. Never replay an INSERT blindly.
+    with factory() as db:
+        return db.scalar(sa.select(jobs.c.checkpoint).where(
+            jobs.c.workspace_id == job.workspace_id, jobs.c.import_id == job.import_id,
+            jobs.c.attempt == job.attempt, jobs.c.config_digest.is_not_distinct_from(job.config_digest),
+            jobs.c.status == ("completed" if final else "running"))) == end
+
+
 def process(factory, job, after_commit=None):
     checkpoint = job.checkpoint
+    renewed = time.monotonic()
+
+    def eligible():
+        nonlocal renewed
+        if time.monotonic() - renewed < RENEW_AFTER:
+            return True
+        renewed = time.monotonic()
+        return renew(factory, job, checkpoint)
+
     try:
         with factory() as db:
             item = db.execute(sa.select(imports).where(
@@ -123,6 +211,7 @@ def process(factory, job, after_commit=None):
                     raise InvalidCSV("Frozen validation settings are unavailable.") from None
                 if schema.fingerprint() != job.config_digest or [c.name for c in schema.columns] != item.columns:
                     raise InvalidCSV("Frozen validation settings changed.")
+            verify_prefix(db, job, item, schema)
             raw = b"".join(db.scalars(sa.select(chunks.c.payload).where(
                 chunks.c.import_id == item.id, chunks.c.workspace_id == item.workspace_id
             ).order_by(chunks.c.sequence)))
@@ -138,7 +227,9 @@ def process(factory, job, after_commit=None):
         if next(reader) != item.columns:
             raise InvalidCSV("Header verification failed.")
         # Replay the parser, skipping only committed logical records, never physical lines.
-        for _ in range(checkpoint):
+        for i in range(checkpoint):
+            if i % GROUP == 0 and not eligible():
+                return
             next(reader)
         while rows := list(islice(reader, GROUP)):
             end = checkpoint + len(rows)
@@ -147,10 +238,19 @@ def process(factory, job, after_commit=None):
                 raise InvalidCSV("Record count changed during processing.")
             group = prepare(rows, job, checkpoint, len(item.columns))
             validation = validator.group(group) if validator else None
+            if not eligible():
+                return
             if schema and schema.business_key is not None:
                 reconcile(factory, job, checkpoint, group, schema)
-            if not publish(factory, job, checkpoint, group, final, validation):
+            if not eligible():
                 return
+            renewed = time.monotonic()
+            try:
+                if not publish(factory, job, checkpoint, group, final, validation):
+                    return
+            except (sa.exc.SQLAlchemyError, ConnectionError, TimeoutError) as exc:
+                if not transient(exc) or not committed(factory, job, end, final):
+                    raise
             checkpoint = end
             if after_commit:
                 after_commit(checkpoint)
@@ -158,27 +258,47 @@ def process(factory, job, after_commit=None):
                 return
         raise InvalidCSV("Source ended before all records were accounted for.")
     except (InvalidCSV, StopIteration) as exc:
-        with factory.begin() as db:
-            db.execute(jobs.update().where(owned(job, checkpoint)).values(
-                status="failed", error=str(exc) or "Source verification failed.",
-                updated_at=sa.func.clock_timestamp()))
+        stop_attempt(factory, job, checkpoint, str(exc) or "Source verification failed.")
+
+
+def run_once(factory, import_id=None):
+    job = claim(factory, import_id)
+    if not job:
+        return False
+    checkpoint = job.checkpoint
+
+    def remember(end):
+        nonlocal checkpoint
+        checkpoint = end
+
+    try:
+        process(factory, job, after_commit=remember)
+    except Exception as exc:
+        retry = transient(exc)
+        print(json.dumps({"attempt_error": type(exc).__name__, "retryable": retry}), flush=True)
+        # If storage is still offline, the lease will expire. A late failure cannot
+        # overwrite a group that committed beyond the last acknowledged checkpoint.
+        stop_attempt(factory, job, checkpoint, None if retry else
+                     "Processing failed a consistency check. Review the file before starting a new import.")
+    return True
 
 
 def main():
     engine = make_engine(Settings.load())
     factory = sessionmaker(engine)
+    delay = 1
     try:
         while True:
             try:
-                job = claim(factory)
-                if job:
-                    process(factory, job)
-                else:
+                if not run_once(factory):
                     time.sleep(1)
+                delay = 1
             except Exception as exc:
-                # A lost commit acknowledgement is resolved by reading the durable checkpoint.
+                # Claim or failure recording unavailable. Back off the service poll,
+                # independently of the finite per-job attempt budget.
                 print(json.dumps({"worker_error": type(exc).__name__}), flush=True)
-                time.sleep(3)
+                time.sleep(delay)
+                delay = min(delay * 2, 30)
     except KeyboardInterrupt:
         pass
     finally:
