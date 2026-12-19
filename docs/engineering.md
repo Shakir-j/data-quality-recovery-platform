@@ -17,11 +17,51 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-Milestones 1–5 are complete and approved. Milestones 6–12 are pending. A local 100,000-record run remains a future measurement target beyond the current input cap.
+Milestones 1–6 are approved. Milestones 7–12 are pending. A local 100,000-record run remains a future measurement target beyond the current input cap.
 
 ### Version-control checkpoints
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
+
+## Milestone 6 · Recovery
+
+**Acceptance.** Milestone 6 was approved after review of the engineering report covering 155 automated tests, 15 fault scenarios, a process restart experiment and browser verification. No separate manual test run was reported.
+
+See the [recovery contract](design.md#recovery-contract), [interactive demo](../README.md#reproduce-a-worker-interruption) and [fault tests](../backend/tests/test_recovery.py). PostgreSQL revision `0004_reconciliation` already had an interrupted state, an attempt counter and a timestamp. Reusing them avoided another queue, migration or dependency.
+
+### Decisions and regression evidence
+
+| Problem and cause | Decision and verification |
+|---|---|
+| A generic polling delay treated transient and permanent errors alike. | Schedule retries in PostgreSQL and fail permanent errors promptly. Simulated timeouts verified all four delays and exhaustion. Source, frozen digest and prefix faults failed closed. |
+| A lost response could leave a committed group waiting for a lease. | Inspect durable progress before any further write. Injected acknowledgement loss after real commits at 250 and 1,000 completed on attempt one. A second simulated outage during inspection preserved the committed group for reclaim. |
+| A late failure update lacked the workspace checks applied to progress. | Fence failure, renewal and publication. Two concurrent claimants yielded one replacement. The original could neither renew nor publish. Expiry during insertion and revocation prevented publication. |
+| A legitimate slow attempt could expire between commits. | Renew at safe processing boundaries. Tests checked live renewal, wrong checkpoints and expired leases. No keepalive thread can hide a completely stalled operation. |
+| A disconnected final transaction could leave progress uncertain. | Closed only the test connection after inserting the final group. PostgreSQL retained 750 versions and 200 findings. Six exports stayed blocked until attempt two completed. Earlier tests also inject constraint failures and check rollback. |
+
+### Measured process restart
+
+The [experiment](../backend/check_restart.py) used a fresh PostgreSQL schema, actual commits and dedicated Python children. A worker exited with code 72 after committing 250 of 1,000 logical records. After natural lease expiry a new process reclaimed the same import on attempt two. Test-only schema cleanup runs on normal exit. The regular database service stayed online.
+
+| Local timing, one run | Uninterrupted | Interrupted and recovered |
+|---|---:|---:|
+| Worker claim and processing | 0.340 s | 0.112 + 0.237 = 0.349 s |
+| Child wall time including startup and exit | 4.611 s | 3.855 + 4.176 = 8.031 s |
+| Wait and observation between children | — | 15.039 s |
+| Total excluding upload, schema setup and export comparison | 4.611 s | 23.070 s |
+
+The additional 18.459 s included lease detection and a second process startup. The measured processing difference was 9 ms. This single narrow workload cannot establish a latency guarantee. A worker that is already running can avoid startup time.
+
+Both runs yielded 400 accepted, 150 duplicates, 150 conflicts and 300 invalid with 300 findings. All ordinals, original fields, empty counts, outcomes, fingerprints, references, checkpoint, outcome counters, column profiles and summary matched. The four CSVs matched byte for byte. Both JSON reports matched after checking and excluding only their respective import IDs. Separate import timestamps and attempt numbers were outside the comparison. Record 251 matched multiline record 1 with equivalent Decimal text. Record 252 conflicted with 250.
+
+Automated browser verification of the production frontend in an isolated demo showed queued, interrupted at 250, and recovered at 1,000. Recovery history, export gating, restored links and changed amount were checked. Component tests cover the shorter recovering state and terminal failures. Final checks passed with 116 backend and 39 frontend tests, TypeScript, Vite build, dependency checks and Alembic consistency. The original 23 imports, 22 completed jobs, 48 finding rows and checksum across 12,728 versions were preserved.
+
+### Interview notes
+
+- **Idempotency** means repeating the same submission or confirmation leaves one import or job. **Atomicity** means a group and its checkpoint commit together or roll back together.
+- A **lease** grants temporary ownership. **Fencing** rejects stale writes using the current attempt and checkpoint even if an earlier worker returns.
+- **At-least-once execution** permits repeated computation. **Exactly-once persisted effects** here means one version per logical record and one accounting update per committed group. An exhausted job can remain incomplete.
+- **Restart** launches another process. **Recovery** verifies durable state and resumes unfinished work. The bounded parser rereads already committed logical records without republishing them.
 
 ## Milestone 5 · Reconciliation
 

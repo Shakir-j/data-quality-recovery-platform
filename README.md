@@ -1,6 +1,6 @@
 # AI-Powered Data Quality and Recovery Platform
 
-**Project status** — Milestones 1–5 are complete and approved. Milestones 6–12 are pending. This repository contains the local application and its verification steps.
+**Project status** — Milestones 1–6 are approved. Milestones 7–12 are pending.
 
 The local React dashboard accepts CSV files in isolated 24-hour workspaces. FastAPI stores the source in PostgreSQL 18. A separate worker checks structure and user-confirmed validation rules, then resumes from committed progress after an interruption. Review rule failures, compare duplicates and conflicts with the first accepted record and download datasets and reports.
 
@@ -88,13 +88,29 @@ Inspect record 2 under **Invalid only**. Filter findings by the start date forma
 
 Repeat with [validation-clean.csv](data/samples/validation-clean.csv) and the same rules. Expect 2 accepted records, 100% pass, a header-only invalid CSV and an empty report records array. The hand-written expectations in [the integration tests](backend/tests/test_schema_api.py) also cover the orders sample.
 
+## Recovery and retry safety
+
+Open **Recovery & findings** for interrupted, retried or failed jobs and imports with invalid records. Open **Dashboard** for all imports. Progress counts committed records. Recovery is automatic. Do not submit a second copy to retry an interrupted job.
+
+- Each job has up to five attempts. A temporary failure can schedule a retry after 2, 4, 8 or 16 seconds. A lost worker becomes replaceable after 15 seconds without renewal. Delays depend on worker and database availability.
+- **Recovering** means a later attempt is running. **Recovered** means it completed. **Failed** is terminal. Review the reason and start a new import after fixing the problem. Only complete imports expose results and exports.
+
+### Reproduce a worker interruption
+
+With the project database running, open another PowerShell in the repository root and run `python dev.py recovery-demo`. This uses the built frontend on a separate loopback port, a separate session cookie and a disposable PostgreSQL schema. Keep the terminal open. Use only the generated synthetic file.
+
+1. Open [the temporary demo](http://127.0.0.1:5174/) in a fresh private window. Choose **New import** and select `%LOCALAPPDATA%\Shakir\DataQualityPlatform\recovery-demo.csv`. Upload and preview. Require all three fields. Choose String for order_id and customer, Decimal for amount with exclusive minimum 0, and order_id alone as the business key. Save, review and confirm.
+2. Check **Queued** at 0 of 1,000. Press Enter in the demo terminal. A dedicated worker exits after committing 250. Wait about 15 seconds for **Interrupted** on attempt 1. Verify there are no exports. Reopen the import from **Recovery & findings**.
+3. Press Enter again. Expect **Recovered** on attempt 2, 1,000 saved, 700 validation passes, 400 accepted, 150 duplicates, 150 conflicts, 300 invalid and 300 findings. Under **Duplicates only**, inspect 251 → 1. Under **Conflicts only**, inspect 252 → 250 with the amount highlighted.
+4. Capture the interrupted progress, recovered summary and comparison for review. Close the demo tab and press Enter once more to release the temporary schema. The generated CSV stays in the private project folder. The normal launcher uses port 5173 and needs no manual intervention.
+
 ## Input contract and limits
 
 - Use plain UTF-8 CSV with optional BOM, a comma separator and a unique, nonblank header. Header comparison ignores surrounding spaces and case. Use double quotes for commas and line breaks. Escape a quote by doubling it.
 - Each file is limited to 4 MiB, 10,000 data records, 64 fields per record, 128 characters per column name, 4,096 per field and 32,768 per logical record including line endings. At most two uploads run concurrently per API process. The body must arrive within 30 seconds. A workspace accepts up to 20 drafts or 16 MiB of original input, whichever comes first.
 - Empty files, header-only files, unsupported encodings, ambiguous quotes, binary controls and limit violations fail the upload. Blank lines and wrong-width records get their own ordinals and are quarantined with WIDTH. Review them in **Invalid only**. Historical jobs retain **Mismatches only** and exclude those records from the processed CSV. Empty strings in correctly sized rows are kept.
 - Each upload saves a draft. A fresh selection creates a new submission. Retrying the same selection reuses its key. If a response is lost, check history before selecting the file again. Confirming a draft twice cannot enqueue a second job.
-- On interruption the worker rechecks source bytes and settings and resumes after the last complete 250-record group. An abandoned attempt becomes eligible for recovery after 15 seconds. The launcher restarts the worker up to three times. If progress stalls, run stop and start again. Failed imports cannot be exported.
+- On recovery the worker verifies source bytes, settings, frozen rules and the saved prefix before continuing in 250-record groups. The launcher can restart a crashed worker process up to three times. This budget is separate from job attempts.
 
 ## CSV API
 
@@ -105,7 +121,7 @@ The browser supplies the displayed `workspace_id` on history, upload and session
 | Under `/api/v1/imports` | Purpose |
 |---|---|
 | POST collection with `?filename=orders.csv` | Raw `text/csv` body and UUID `Idempotency-Key`. Returns the saved preview. After file name, type and size checks, a saved key with different bytes or filename returns 409 before CSV parsing. |
-| GET collection | History in descending creation order. Add `completed_only=true` for results. Use `limit` and `offset` for pages of up to 50 items. |
+| GET collection | History in descending creation order. Add `completed_only=true` for results or `recovery_only=true` for recovery and findings. Use `limit` and `offset` for pages of up to 50 items. |
 | GET `/{id}` | File metadata, preview, SHA-256, job status, attempt and committed counts. |
 | GET `/{id}/schema` | Draft sample, suggestions and reasons, saved config, digest and frozen flag. Frozen responses omit suggestions. |
 | PUT `/{id}/schema` | JSON with `config_digest` (explicit null on first save) and `config`. Returns expanded settings and their digest. Limit 128 KiB and 10 seconds. |
@@ -128,7 +144,7 @@ Results and findings accept `limit` (1–50) and `offset` (from zero). A finding
 python dev.py test
 ```
 
-This starts the project database if needed, runs Pytest against fresh transactional schemas, checks TypeScript, runs Vitest and builds the private frontend. It leaves the database running. Use `python dev.py web` for the frontend alone, `python dev.py db` to start just PostgreSQL, `python dev.py migrate` to apply migrations to it and `python dev.py api-test` for backend tests with the database up.
+This starts the project database if needed, runs Pytest against isolated schemas, checks TypeScript, runs Vitest and builds the private frontend. Most backend tests roll back a transaction. Process and concurrency tests use actual commits in disposable schemas. The database stays running. Use `python dev.py web` for the frontend alone, `python dev.py db` to start just PostgreSQL, `python dev.py migrate` to apply migrations to it and `python dev.py api-test` for backend tests with the database up.
 
 With the full application running and no other work in progress, the optional integration check goes through the real Vite proxy. It creates a disposable workspace, stops and restarts only the Compose db service, checks 200/503 responses and verifies the same workspace survives. It revokes the test session, leaving its revoked row in the development database.
 
@@ -137,6 +153,14 @@ python -B verify_stack.py --restart-db
 ```
 
 ### Reproduce the recovery measurement
+
+With the database running, the [reconciliation restart experiment](backend/check_restart.py) compares two 1,000-record imports in a temporary schema, including all six exports. The command waits for real lease expiry. See [measured results](docs/engineering.md#milestone-6--recovery).
+
+```powershell
+python -B -c "import dev; dev.run(dev.PYTHON, '-B', 'check_restart.py', cwd=dev.BACKEND, env=dev.backend_env())"
+```
+
+### Earlier structural workload measurement
 
 Run only when the normal launcher is stopped. This check uses the real project database and creates four synthetic imports in a new workspace. It revokes the session afterward. The records remain stored. Timings include a local test client and exclude browser, network and polling delays.
 

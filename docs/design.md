@@ -1,6 +1,6 @@
 # Approved product and engineering decisions
 
-Milestones 1–5 are complete and approved. The local application provides session-isolated CSV drafts, durable processing jobs, checkpoint recovery, schema review, validation, quarantine, reconciliation and export alongside the dashboard and health checks. See [the engineering log](engineering.md) for verification results. Milestones 6–12, including corrections and machine learning, remain planned.
+Milestones 1–6 are approved. The local application provides session-isolated CSV drafts, durable processing jobs, checkpoint recovery, schema review, validation, quarantine, reconciliation and export. See [the engineering log](engineering.md) for evidence. Milestones 7–12 remain planned.
 
 ## Planned scope
 
@@ -15,11 +15,25 @@ Defer upload resumption, fuzzy matching, continuous streaming, full rollback, ad
 - One Python codebase shared by FastAPI/Uvicorn and a separately running worker. Start with one active worker. PostgreSQL 18 stores bounded original bytes, jobs and business state. Compose provides local isolation. Avoid dependence on continuous cloud execution or temporary local cloud files.
 - React, TypeScript, Vite, Tailwind and Recharts support history, new import, details, recovery and results. Use server pagination, revision-bound exports and bounded polling. Enforce ownership on the server for every access. Isolate temporary visitors and scope API credentials to each workspace.
 - Pydantic validates requests. Detect duplicate JSON keys before ordinary mapping conversion. Preserve original bytes, exact decimal representations and identifiers. Use the Python CSV parser for quoted logical records and Polars for bounded column processing. Reject ambiguity that destroys record boundaries.
-- Planned relations are workspaces, imports, input_chunks, idempotency_keys, jobs, job_attempts, record_versions, findings, corrections, analysis_runs and processing_events. Use SQLAlchemy with Psycopg 3 and incremental reviewed Alembic migrations. Milestone 3 adds imports, input_chunks, idempotency_keys, jobs and record_versions to the existing workspaces and Alembic tracker. Attempt numbering lives on the job until the later recovery milestone.
+- Current relations include workspaces, imports, input_chunks, idempotency_keys, import_configs, jobs, record_versions and findings. SQLAlchemy uses Psycopg 3 and incremental Alembic migrations. The job holds its current attempt and lease timestamp. Separate attempt history is deferred until an audit requirement justifies it. Corrections and analysis remain planned.
 
 ## Current CSV implementation
 
 An upload is a durable draft. The draft, immutable bytes and upload receipt share a transaction. Confirmation creates the single job. Its existence defines submission, so there is no independent submitted flag that can disagree with the queue. A preview has no job. One worker normally claims one import at a time. PostgreSQL keeps the current attempt, progress and counts on the job. The API derives interruption from an expired lease. Each committed group stores original field strings and one outcome per ordinal. Correction revisions remain future work.
+
+## Recovery contract
+
+**Transitions.** Confirmation creates one queued job per import. A short PostgreSQL `FOR UPDATE SKIP LOCKED` transaction claims a queued, expired or retry-eligible job in an active workspace. It increments the attempt, clears the previous error and sets running. Only the job is locked during claim. A completed or failed job cannot be reclaimed. Repeated confirmation returns the existing job. There is no manual retry endpoint.
+
+**Ownership.** The attempt number is a fencing token. The worker needs the matching workspace, import, attempt, frozen digest, checkpoint, running status and an unexpired 15-second lease to change progress. Use database time. Renew on group commit and at cooperative checks during replay and group processing after five seconds of work. A single long blocking operation can still lose its lease. A late worker must abandon its result. Expired running jobs appear interrupted even before a replacement arrives.
+
+**Atomicity.** Compute outside write transactions. Publication locks workspace before job, writes versions, links, findings and counts, then advances progress and renews the lease or marks completion. Recheck ownership and workspace lifetime at the final update. An unsuccessful check rolls back the group. Failure writes use the same workspace-first order and fencing. A heartbeat updates only its job.
+
+**Retries.** Connection loss, timeouts, serialization failures, deadlocks and selected temporary PostgreSQL errors can interrupt a job. Use the existing interrupted status, attempt and timestamp for 2, 4, 8 and 16 second minimum delays. The fifth unsuccessful attempt is terminal. Incompatible input or configuration, inconsistent progress and non-retryable errors fail closed. If storage is unavailable, the service backs off from one to 30 seconds between failed polls. It can reclaim an abandoned attempt when the lease expires. Process restarts and job attempts have separate budgets.
+
+**Uncertain commits.** After an ambiguous write failure, read the durable job in a fresh transaction. An exact match on identity, attempt, digest, end checkpoint and expected state confirms publication, including final completion. Otherwise an error update can touch only the previous checkpoint under live ownership. If verification and error recording are unavailable, allow lease expiry. On reclaim check committed outcome counts and ordinal continuity, finding totals, source, parser and frozen configuration. Replay logical CSV records through the checkpoint and reconstruct prior accepted candidates from PostgreSQL. These checks detect inconsistent progress. They do not audit every stored field against administrative tampering.
+
+**Guarantee.** Execution is at least once for retried work. Within a completed import each ordinal has exactly one persisted initial version and its counters advance once. This relies on transactional storage, constraints and guarded updates. It does not guarantee successful completion during indefinite outages or delivery to an external destination.
 
 ## Validation contract
 
