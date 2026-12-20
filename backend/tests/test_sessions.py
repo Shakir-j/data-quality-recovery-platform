@@ -23,7 +23,7 @@ LIVE = "/api/v1/health/live"
 def settings():
     config = Settings.load()
     assert not config.production and config.database.host == "127.0.0.1"
-    assert config.database.port == 55432 and config.database.database == "dataquality"
+    assert config.database.port == 45432 and config.database.database == "dataquality"
     return config
 
 

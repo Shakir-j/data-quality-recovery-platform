@@ -20,7 +20,7 @@ from app.worker import claim, process, stale
 
 config = Settings.load()
 assert __debug__ and not config.production and config.database.host == "127.0.0.1"
-assert config.database.database == "dataquality" and config.database.port == 55432
+assert config.database.database == "dataquality" and config.database.port == 45432
 engine = make_engine(config)
 factory = sessionmaker(engine)
 base = "/api/v1/imports"

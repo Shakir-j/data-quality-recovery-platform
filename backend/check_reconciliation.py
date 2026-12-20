@@ -90,7 +90,7 @@ def trial(conn, settings, n, shape):
 def main():
     settings = Settings.load()
     if (settings.production or settings.database.host != "127.0.0.1"
-            or settings.database.port != 55432 or settings.database.database != "dataquality"):
+            or settings.database.port != 45432 or settings.database.database != "dataquality"):
         raise RuntimeError("Requires local project database.")
     engine = make_engine(settings)
     try:

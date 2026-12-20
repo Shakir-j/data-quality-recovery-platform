@@ -50,7 +50,7 @@ def backend_env():
         raise SystemExit("Invalid private db.env")
     return dict(BASE, POSTGRES_PASSWORD=value, DQP_MODE="local",
                 DQP_DB_NAME="dataquality", DQP_DB_USER="dataquality",
-                DQP_ORIGIN="http://127.0.0.1:5173", DQP_DB_HOST="127.0.0.1", DQP_DB_PORT="55432")
+                DQP_ORIGIN="http://127.0.0.1:5173", DQP_DB_HOST="127.0.0.1", DQP_DB_PORT="45432")
 
 
 def database():

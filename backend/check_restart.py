@@ -32,7 +32,7 @@ POLICY = dict(business_key=[0], columns=[
 def local_engine(name):
     settings = Settings.load()
     if (not __debug__ or settings.production or settings.database.host != "127.0.0.1"
-            or settings.database.port != 55432 or settings.database.database != "dataquality"
+            or settings.database.port != 45432 or settings.database.database != "dataquality"
             or name != "recovery_" + UUID(name.removeprefix("recovery_")).hex):
         raise RuntimeError("Requires an isolated local recovery schema")
     engine = make_engine(settings)
