@@ -7,6 +7,7 @@ import polars as pl
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
 
+from . import json_input
 from .config import Settings
 from .csv_input import GROUP, SETTINGS, InvalidCSV, digest, records, settings_digest
 from .database import chunks, configs, findings, imports, jobs, make_engine, versions, workspaces
@@ -97,7 +98,8 @@ def prepare(rows, job, start, width):
     metrics = frame.select(pl.col("fields").list.len().alias("width"),
                            pl.col("fields").list.count_matches("").alias("empty"))
     return [dict(workspace_id=job.workspace_id, import_id=job.import_id, ordinal=start + i,
-                 valid_from=1, fields=row, empty_cells=empty,
+                 valid_from=1, fields=list(row), empty_cells=empty,
+                 **({"value_types": row.value_types} if isinstance(row, json_input.Row) else {}),
                  outcome="processed" if size == width else "wrong_width")
             for i, (row, (size, empty)) in enumerate(zip(rows, metrics.iter_rows(), strict=True), 1)]
 
@@ -209,21 +211,25 @@ def process(factory, job, after_commit=None):
                     schema = Schema.model_validate(definition)
                 except ValueError:
                     raise InvalidCSV("Frozen validation settings are unavailable.") from None
-                if schema.fingerprint() != job.config_digest or [c.name for c in schema.columns] != item.columns:
+                if (json_input.config_digest(schema, item.settings["parser"]) != job.config_digest
+                        or [c.name for c in schema.columns] != item.columns):
                     raise InvalidCSV("Frozen validation settings changed.")
             verify_prefix(db, job, item, schema)
             raw = b"".join(db.scalars(sa.select(chunks.c.payload).where(
                 chunks.c.import_id == item.id, chunks.c.workspace_id == item.workspace_id
             ).order_by(chunks.c.sequence)))
         expected = SETTINGS
+        adapter = records
         if schema:
             expected = VALIDATION if schema.business_key is None else RECONCILIATION
+            if schema.business_key is not None and item.settings.get("parser") == json_input.SETTINGS["parser"]:
+                expected, adapter = json_input.SETTINGS, json_input.records
         if (len(raw) != item.byte_count or digest(raw) != item.fingerprint
                 or settings_digest(item.settings) != item.settings_digest
                 or item.settings != expected):
             raise InvalidCSV("Source or processing settings changed. Upload the original file again.")
         validator = Validator(schema) if schema else None
-        reader = records(raw)
+        reader = adapter(raw)
         if next(reader) != item.columns:
             raise InvalidCSV("Header verification failed.")
         # Replay the parser, skipping only committed logical records, never physical lines.

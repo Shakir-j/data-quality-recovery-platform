@@ -74,7 +74,7 @@ def test_migration_readiness_and_repeated_upgrade(settings, isolated):
         assert isolated.scalar(sa.text("select version_num from alembic_version")) == HEAD
         assert set(sa.inspect(isolated).get_table_names()) == {
             "alembic_version", "workspaces", "imports", "input_chunks", "idempotency_keys",
-            "jobs", "record_versions", "import_configs", "findings",
+            "jobs", "record_versions", "import_configs", "findings", "corrections",
         }
         assert client.get(READY).json() == {"status": "ready"}
 

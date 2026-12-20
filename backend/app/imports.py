@@ -14,15 +14,16 @@ import sqlalchemy as sa
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from . import json_input
 from .csv_input import (CHUNK, MAX_BYTES, SETTINGS, InvalidCSV, check_name, digest,
                         inspect_csv, settings_digest, spreadsheet_cell)
-from .database import chunks, configs, findings, imports, jobs, receipts, versions, workspaces
+from .database import chunks, configs, corrections, findings, imports, jobs, receipts, versions, workspaces
 from .sessions import identity
 from .job_state import MAX_ATTEMPTS, stale
 from .reconciliation import relationship
 from .validation import RECONCILIATION, Schema, Strict, VALIDATION, Validator, infer
 
-router = APIRouter(prefix="/imports", tags=["CSV imports"])
+router = APIRouter(prefix="/imports", tags=["Imports"])
 MAX_IMPORTS = 20
 UPLOAD_SETTINGS = RECONCILIATION
 CONFIGURABLE = (VALIDATION["processor"], RECONCILIATION["processor"])
@@ -43,6 +44,9 @@ class Summary(BaseModel):
 
 
 class Detail(Summary):
+    parser: str
+    revision: int = 1
+    saved_profile: dict | None = Field(default=None, exclude=True)
     attempt_limit: int = MAX_ATTEMPTS
     columns: list[str]
     preview: list[list[str]]
@@ -74,6 +78,7 @@ class Record(BaseModel):
     fields: list[str]
     outcome: str
     empty_cells: int
+    value_types: list[str] | None = None
     related_ordinal: int | None = None
     related_valid_from: int | None = None
 
@@ -103,7 +108,9 @@ def select_imports(workspace, detailed=False):
                 for key in ("checkpoint", "processed", "rejected", "attempt")]
     if detailed:
         columns.extend([sa.func.coalesce(jobs.c[k], 0).label(k) for k in ("duplicates", "conflicts")])
-        columns.extend([imports.c.columns, imports.c.preview, imports.c.fingerprint,
+        columns.extend([sa.func.coalesce(jobs.c.revision, 1).label("revision"),
+                        jobs.c.profile.label("saved_profile"), imports.c.columns, imports.c.preview, imports.c.fingerprint,
+                        imports.c.settings["parser"].as_string().label("parser"),
                         imports.c.settings["processor"].as_string().label("processor"), jobs.c.config_digest])
     return (sa.select(*columns).select_from(imports.outerjoin(jobs))
             .where(imports.c.workspace_id == workspace))
@@ -132,7 +139,7 @@ def replay(db, workspace, key, request_hash):
     return lookup(db, workspace, receipt.import_id)
 
 
-def store(request, data, filename, key, expected):
+def store(request, data, filename, key, expected, as_json=False):
     fingerprint = digest(data)
     request_hash = digest((fingerprint + ":" + filename).encode())
     with request.app.state.session() as db:
@@ -141,7 +148,8 @@ def store(request, data, filename, key, expected):
             return existing, False
 
     # Parse outside the transaction. Another request may win while we parse.
-    columns, preview, total = inspect_csv(data)
+    settings = json_input.SETTINGS if as_json else UPLOAD_SETTINGS
+    columns, preview, total = json_input.inspect(data) if as_json else inspect_csv(data)
     with request.app.state.session.begin() as db:
         workspace = owner(request, db, lock=True, expected=expected)
         if existing := replay(db, workspace, key, request_hash):
@@ -154,7 +162,7 @@ def store(request, data, filename, key, expected):
         db.execute(imports.insert().values(
             id=import_id, workspace_id=workspace, filename=filename, byte_count=len(data),
             fingerprint=fingerprint, total=total, columns=columns, preview=preview,
-            settings=UPLOAD_SETTINGS, settings_digest=settings_digest(UPLOAD_SETTINGS)))
+            settings=settings, settings_digest=settings_digest(settings)))
         db.execute(chunks.insert(), [
             dict(workspace_id=workspace, import_id=import_id, sequence=i // CHUNK,
                  payload=data[i:i + CHUNK]) for i in range(0, len(data), CHUNK)])
@@ -169,9 +177,35 @@ def store(request, data, filename, key, expected):
 async def upload(request: Request, response: Response, filename: str,
                  idempotency_key: Annotated[UUID, Header()], workspace_id: UUID | None = None) -> Detail:
     """Send raw UTF-8 bytes. Retry with the same UUID and filename. A new UUID creates a new draft."""
+    return await receive(request, response, filename, idempotency_key, workspace_id, False)
+
+
+FLAT = {"type": "object", "minProperties": 1, "maxProperties": 64, "additionalProperties": {
+    "type": ["string", "number", "boolean", "null"]}}
+
+
+@router.post("/json", status_code=201, responses={200: {"model": Detail}},
+             openapi_extra={"requestBody": {"required": True, "content": {"application/json": {
+                 "schema": {"oneOf": [FLAT, {"type": "array", "minItems": 1, "maxItems": 10000,
+                                              "items": {**FLAT, "minProperties": 0}}]},
+                 "examples": {"single": {"value": {"id": "001", "amount": 10, "paid": True}},
+                              "batch": {"value": [{"id": "001", "amount": "10.00"},
+                                                  {"id": "002", "amount": None}]}}}}}})
+async def upload_json(request: Request, response: Response, idempotency_key: Annotated[UUID, Header()],
+                      filename: str = "records.json", workspace_id: UUID | None = None) -> Detail:
+    """Send one flat object or a bounded array. The first object defines columns in order.
+    Use the workspace session cookie, configured Origin and X-DQP-Request: 1 on mutations.
+    Retry the original bytes and filename with the same Idempotency-Key. Then PUT /{id}/schema,
+    POST /{id}/start with config_digest and poll GET /{id}. See README for an example.
+    """
+    return await receive(request, response, filename, idempotency_key, workspace_id, True)
+
+
+async def receive(request, response, filename, idempotency_key, workspace_id, as_json):
     workspace = await run_in_threadpool(authorize, request, workspace_id)
-    check_name(filename)
-    if (request.headers.get("content-type", "").split(";")[0].lower() != "text/csv"
+    check_name(filename, ".json" if as_json else ".csv")
+    media = "application/json" if as_json else "text/csv"
+    if (request.headers.get("content-type", "").split(";")[0].strip().lower() != media
             or request.headers.get("content-encoding", "identity") != "identity"):
         raise HTTPException(415)
     length = request.headers.get("content-length")
@@ -191,7 +225,7 @@ async def upload(request: Request, response: Response, filename: str,
         except TimeoutError:
             raise HTTPException(408) from None
         detail, created = await run_in_threadpool(store, request, bytes(data), filename,
-                                                   idempotency_key, workspace)
+                                                   idempotency_key, workspace, as_json)
     response.status_code = 201 if created else 200
     return detail
 
@@ -211,7 +245,8 @@ def history(request: Request, offset: Offset = 0, limit: Limit = 10,
             query = query.where(jobs.c.status == "completed")
         if recovery_only:
             query = query.where(sa.or_(stale(), jobs.c.status.in_(("interrupted", "failed")),
-                                       jobs.c.attempt > 1, jobs.c.rejected > 0))
+                                       jobs.c.attempt > 1, jobs.c.rejected > 0,
+                                       jobs.c.revision > 1, jobs.c.conflicts > 0))
         total = db.scalar(sa.select(sa.func.count()).select_from(query.order_by(None).subquery()))
         return History(items=list(db.execute(query.limit(limit).offset(offset)).mappings()), total=total)
 
@@ -251,7 +286,7 @@ def confirmed(row, item):
     config = Schema.model_validate(row.definition)
     if item.reconciled != (config.business_key is not None):
         raise HTTPException(409)
-    if config.fingerprint() != item.config_digest or [c.name for c in config.columns] != item.columns:
+    if json_input.config_digest(config, item.parser) != item.config_digest or [c.name for c in config.columns] != item.columns:
         raise HTTPException(409)
     return config
 
@@ -275,7 +310,7 @@ def schema_review(request: Request, import_id: UUID):
             chunks.c.workspace_id == workspace, chunks.c.import_id == item.id).order_by(chunks.c.sequence)))
     if digest(raw) != item.fingerprint:
         raise HTTPException(409)
-    return result | infer(raw)
+    return result | (infer(raw, json_input.records) if item.parser == json_input.SETTINGS["parser"] else infer(raw))
 
 
 def save_schema(request, import_id, data):
@@ -303,7 +338,7 @@ def save_schema(request, import_id, data):
                 config.business_key = []
         elif config.business_key is not None:
             raise HTTPException(422, detail={"schema": "Identity changes require a new import."})
-        fingerprint = config.fingerprint()
+        fingerprint = json_input.config_digest(config, item.parser)
         current = definition(db, workspace, item.id)
         if update.config_digest != (current.config_digest if current else None):
             raise HTTPException(409)
@@ -316,7 +351,11 @@ def save_schema(request, import_id, data):
     return {"config_digest": fingerprint, "config": config.stored()}
 
 
-@router.put("/{import_id}/schema")
+@router.put("/{import_id}/schema", openapi_extra={"requestBody": {"required": True, "content": {
+    "application/json": {"schema": {"type": "object"}, "example": {"config_digest": None, "config": {
+        "business_key": [0], "columns": [{"name": "id", "kind": "string", "required": True},
+        {"name": "amount", "kind": "decimal", "minimum": "0", "exclude_min": True, "required": True}]
+    }}}}}})
 async def configure(request: Request, import_id: UUID):
     """Send JSON with config and config_digest (explicit null on first save). See README."""
     await run_in_threadpool(authorize, request, None)
@@ -357,15 +396,37 @@ def start(request: Request, import_id: UUID, config_digest: str | None = Query(
         return lookup(db, workspace, import_id)
 
 
-def completed(request, db, import_id):
-    workspace = owner(request, db)
+Revision = Annotated[int | None, Query(ge=1, le=101)]
+
+
+def effective(workspace, item):
+    # Each interval ends at the next version of the same logical ordinal.
+    later = versions.alias("later")
+    return (sa.select(versions).where(
+        versions.c.workspace_id == workspace, versions.c.import_id == item.id,
+        versions.c.valid_from <= item.revision,
+        ~sa.exists(sa.select(1).select_from(later).where(
+            later.c.import_id == versions.c.import_id, later.c.ordinal == versions.c.ordinal,
+            later.c.valid_from > versions.c.valid_from, later.c.valid_from <= item.revision
+        ).correlate(versions))
+    ).order_by(versions.c.ordinal))
+
+
+def completed(request, db, import_id, revision=None, *, lock=False):
+    workspace = owner(request, db, lock=lock)
     item = lookup(db, workspace, import_id)
     if item.status != "completed" or item.checkpoint != item.total:
         raise HTTPException(409)
-    query = (sa.select(versions).where(versions.c.workspace_id == workspace,
-                                        versions.c.import_id == import_id, versions.c.valid_from == 1)
-             .order_by(versions.c.ordinal))
-    return workspace, item, query
+    if revision is not None and revision != item.revision:
+        if revision > item.revision:
+            raise HTTPException(409)
+        snapshot = db.scalar(sa.select(corrections.c.previous_stats).where(
+            corrections.c.workspace_id == workspace, corrections.c.import_id == item.id,
+            corrections.c.revision == revision + 1))
+        if not snapshot:
+            raise HTTPException(409)
+        item = item.model_copy(update=snapshot | {"revision": revision})
+    return workspace, item, effective(workspace, item)
 
 
 def issue_query(query, rule=None):
@@ -381,13 +442,13 @@ def issue_query(query, rule=None):
 def profile(db, workspace, item, schema=None):
     if not item.config_digest:
         raise HTTPException(409)
-    data = db.scalar(sa.select(jobs.c.profile).where(jobs.c.import_id == item.id,
-                                                     jobs.c.workspace_id == workspace))
+    data = item.saved_profile
     rules = Validator(schema or confirmed(definition(db, workspace, item.id), item)).rules
     if not data or not data["counts"].keys() <= rules.keys():
         raise HTTPException(409)
     extra = {}
     if item.reconciled:
+        extra["revision"] = item.revision
         for name, count in item.counts().items():
             extra[name] = count
             extra[name + "_percent"] = round(100 * count / item.total, 2)
@@ -398,17 +459,17 @@ def profile(db, workspace, item, schema=None):
 
 
 @router.get("/{import_id}/summary")
-def summary(request: Request, import_id: UUID):
+def summary(request: Request, import_id: UUID, revision: Revision = None):
     with request.app.state.session() as db:
-        workspace, item, _ = completed(request, db, import_id)
+        workspace, item, _ = completed(request, db, import_id, revision)
         return profile(db, workspace, item)
 
 
 @router.get("/{import_id}/results", response_model_exclude_none=True)
-def results(request: Request, import_id: UUID, offset: Offset = 0, limit: Limit = 25,
+def results(request: Request, import_id: UUID, revision: Revision = None, offset: Offset = 0, limit: Limit = 25,
             rejected_only: bool = False, outcome: Literal["valid", "invalid", "accepted", "duplicate", "conflict"] | None = None) -> Results:
     with request.app.state.session() as db:
-        _, item, query = completed(request, db, import_id)
+        _, item, query = completed(request, db, import_id, revision)
         counts = item.counts()
         if outcome and (outcome not in counts or rejected_only):
             raise HTTPException(422)
@@ -421,11 +482,11 @@ def results(request: Request, import_id: UUID, offset: Offset = 0, limit: Limit 
 
 
 @router.get("/{import_id}/findings")
-def issues(request: Request, import_id: UUID, offset: Offset = 0, limit: Limit = 10,
+def issues(request: Request, import_id: UUID, revision: Revision = None, offset: Offset = 0, limit: Limit = 10,
            rule: str | None = Query(None, min_length=1, max_length=32)):
     """Page by affected record. Resolve rule IDs through the summary dictionary."""
     with request.app.state.session() as db:
-        workspace, item, query = completed(request, db, import_id)
+        workspace, item, query = completed(request, db, import_id, revision)
         stats = profile(db, workspace, item)
         if rule and rule not in stats["counts"]:
             raise HTTPException(422)
@@ -436,17 +497,27 @@ def issues(request: Request, import_id: UUID, offset: Offset = 0, limit: Limit =
 
 
 @router.get("/{import_id}/results/{ordinal}")
-def inspect_record(request: Request, import_id: UUID, ordinal: int):
+def inspect_record(request: Request, import_id: UUID, ordinal: int, revision: Revision = None):
     with request.app.state.session() as db:
-        workspace, item, query = completed(request, db, import_id)
+        workspace, item, query = completed(request, db, import_id, revision)
         if not 1 <= ordinal <= item.total:
             raise HTTPException(404)
         row = db.execute(query.where(versions.c.ordinal == ordinal)).mappings().one()
         record = Record.model_validate(row).model_dump(exclude_none=True)
+        if item.reconciled:
+            record.update(revision=item.revision, valid_from=row.valid_from,
+                          editable=row.outcome in ("invalid", "conflict") and len(row.fields) == len(item.columns))
+            if row.valid_from > 1:
+                initial = db.execute(sa.select(versions.c.fields, versions.c.value_types).where(
+                    versions.c.workspace_id == workspace, versions.c.import_id == item.id,
+                    versions.c.ordinal == ordinal, versions.c.valid_from == 1)).one()
+                record["uploaded"] = initial.fields
+                if initial.value_types:
+                    record["uploaded_types"] = initial.value_types
         if row.outcome == "invalid":
             keys = db.scalar(sa.select(findings.c["keys"]).where(
                 findings.c.workspace_id == row.workspace_id, findings.c.import_id == item.id,
-                findings.c.ordinal == ordinal, findings.c.valid_from == 1))
+                findings.c.ordinal == ordinal, findings.c.valid_from == row.valid_from))
             if not keys:
                 raise HTTPException(409)
             rules = profile(db, row.workspace_id, item)["rules"]
@@ -474,8 +545,10 @@ def report(db, workspace, item, query):
         for row in rows:
             if count:
                 buf.write(b",")
-            buf.write(json.dumps(dict(ordinal=row.ordinal, fields=row.fields, issues=row.issues),
-                                 ensure_ascii=False, separators=(",", ":")).encode())
+            entry = dict(ordinal=row.ordinal, fields=row.fields, issues=row.issues)
+            if row.value_types:
+                entry["value_types"] = row.value_types
+            buf.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode())
             count += 1
             issues += len(row.issues)
     if (count, issues) != (item.rejected, stats["finding_count"]):
@@ -508,6 +581,8 @@ def reconciliation_report(db, workspace, item, query):
             if i > 1:
                 buf.write(b",")
             entry = dict(ordinal=i, valid_from=row.valid_from, outcome=row.outcome, fields=row.fields)
+            if row.value_types:
+                entry["value_types"] = row.value_types
             if row.related_ordinal:
                 entry.update(relationship(schema, row, row.original))
             buf.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode())
@@ -520,16 +595,21 @@ def reconciliation_report(db, workspace, item, query):
 
 
 @router.get("/{import_id}/export", response_class=Response)
-def export(request: Request, import_id: UUID, kind: Literal["valid", "invalid", "findings", "accepted", "duplicate", "conflict", "reconciliation"] | None = None):
+def export(request: Request, import_id: UUID, revision: Revision = None,
+           kind: Literal["valid", "invalid", "findings", "accepted", "duplicate", "conflict", "reconciliation"] | None = None):
     """Export original values by outcome or a structured JSON report."""
     with request.app.state.session() as db:
-        workspace, item, query = completed(request, db, import_id)
+        workspace, item, query = completed(request, db, import_id, revision)
         if kind and not item.config_digest:
             raise HTTPException(409)
         if kind == "findings":
-            return report(db, workspace, item, query)
+            output = report(db, workspace, item, query)
+            output.headers["X-Import-Revision"] = str(item.revision)
+            return output
         if kind == "reconciliation" and item.reconciled:
-            return reconciliation_report(db, workspace, item, query)
+            output = reconciliation_report(db, workspace, item, query)
+            output.headers["X-Import-Revision"] = str(item.revision)
+            return output
         counts = item.counts()
         category = kind or ("accepted" if item.reconciled else "valid" if item.config_digest else "processed")
         if category not in counts:
@@ -546,5 +626,6 @@ def export(request: Request, import_id: UUID, kind: Literal["valid", "invalid", 
         if count != counts[category]:
             raise HTTPException(409)
         return Response(output.getvalue(), media_type="text/csv", headers={
+            "X-Import-Revision": str(item.revision),
             "Content-Disposition": f'attachment; filename="{category}-{import_id}.csv"',
             "X-Content-Type-Options": "nosniff"})

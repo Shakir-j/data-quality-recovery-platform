@@ -276,8 +276,8 @@ def suggest(name, values):
     return {"name": name, "kind": kind, "format": fmt, "examples": examples, "reason": reason}
 
 
-def infer(raw):
-    reader = records(raw)
+def infer(raw, adapter=records):
+    reader = adapter(raw)
     header = next(reader)
     sample = list(islice(reader, 200))
     complete = [row for row in sample if len(row) == len(header)]

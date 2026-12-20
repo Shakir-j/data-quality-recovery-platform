@@ -2,7 +2,7 @@ import sqlalchemy as sa
 
 from .config import Settings
 
-HEAD = "0004_reconciliation"
+HEAD = "0005_revisions"
 metadata = sa.MetaData()
 workspaces = sa.Table(
     "workspaces", metadata,
@@ -79,6 +79,8 @@ jobs = sa.Table(
     sa.Column("workspace_id", sa.Uuid, nullable=False),
     sa.Column("import_id", sa.Uuid, primary_key=True),
     sa.Column("status", sa.String(16), nullable=False),
+    sa.Column("revision", sa.Integer, nullable=False, server_default="1"),
+    sa.CheckConstraint("revision BETWEEN 1 AND 101", name="bounded_revision"),
     sa.Column("checkpoint", sa.Integer, nullable=False, server_default="0"),
     sa.Column("processed", sa.Integer, nullable=False, server_default="0"),
     sa.Column("rejected", sa.Integer, nullable=False, server_default="0"),
@@ -111,7 +113,8 @@ versions = sa.Table(
     sa.Column("fields", sa.JSON, nullable=False),
     sa.Column("outcome", sa.String(16), nullable=False),
     sa.Column("empty_cells", sa.Integer, nullable=False),
-    sa.CheckConstraint("ordinal > 0 AND valid_from = 1 AND empty_cells >= 0", name="initial_record"),
+    sa.CheckConstraint("ordinal > 0 AND valid_from >= 1 AND empty_cells >= 0", name="initial_record"),
+    sa.Column("value_types", sa.JSON),
     sa.Column("match_hash", sa.LargeBinary),
     sa.Column("related_ordinal", sa.Integer),
     sa.Column("related_valid_from", sa.Integer),
@@ -120,8 +123,8 @@ versions = sa.Table(
         OR (outcome IN ('accepted','duplicate','conflict') AND match_hash IS NOT NULL
             AND octet_length(match_hash) = 32)""", name="structure_outcome"),
     sa.CheckConstraint("""(outcome IN ('duplicate','conflict') AND related_ordinal IS NOT NULL
-            AND related_ordinal < ordinal AND related_valid_from IS NOT NULL
-            AND related_valid_from = valid_from AND related_outcome IS NOT NULL
+            AND related_ordinal <> ordinal AND related_valid_from IS NOT NULL
+            AND (related_valid_from < valid_from OR (related_valid_from = valid_from AND related_ordinal < ordinal)) AND related_outcome IS NOT NULL
             AND related_outcome = 'accepted')
         OR (outcome NOT IN ('duplicate','conflict') AND related_ordinal IS NULL
             AND related_valid_from IS NULL AND related_outcome IS NULL)""", name="direct_match"),
@@ -133,6 +136,27 @@ versions = sa.Table(
     sa.Index("ix_accepted_match", "import_id", "match_hash",
              postgresql_where=sa.text("outcome = 'accepted'")),
     sa.Index("ix_record_outcome", "import_id", "outcome", "ordinal"),
+    import_ref(),
+)
+
+corrections = sa.Table(
+    "corrections", metadata,
+    sa.Column("workspace_id", sa.Uuid, nullable=False),
+    sa.Column("import_id", sa.Uuid, primary_key=True),
+    sa.Column("revision", sa.Integer, primary_key=True),
+    sa.Column("ordinal", sa.Integer, nullable=False),
+    sa.Column("previous_from", sa.Integer, nullable=False),
+    sa.Column("request_key", sa.Uuid, nullable=False),
+    sa.Column("request_digest", sa.String(64), nullable=False),
+    sa.Column("previous_stats", sa.JSON, nullable=False),
+    sa.Column("approved_at", sa.DateTime(timezone=True), server_default=sa.func.clock_timestamp(), nullable=False),
+    sa.UniqueConstraint("workspace_id", "request_key", name="uq_correction_key"),
+    sa.CheckConstraint("revision > previous_from AND previous_from >= 1", name="revision_order"),
+    sa.ForeignKeyConstraint(["import_id", "ordinal", "previous_from"],
+                            ["record_versions.import_id", "record_versions.ordinal", "record_versions.valid_from"]),
+    sa.ForeignKeyConstraint(["import_id", "ordinal", "revision"],
+                            ["record_versions.import_id", "record_versions.ordinal", "record_versions.valid_from"],
+                            deferrable=True, initially="DEFERRED", name="approved_version"),
     import_ref(),
 )
 

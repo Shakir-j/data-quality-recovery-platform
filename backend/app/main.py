@@ -15,8 +15,9 @@ from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import imports, sessions
+from . import corrections, imports, sessions
 from .csv_input import InvalidCSV
+from .json_input import InvalidJSON
 from .config import Settings
 from .database import make_engine, ready
 
@@ -99,6 +100,10 @@ def create_app(settings: Settings, *, test_connection=None):
 
     @api.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if exc.status_code == 415 and request.url.path.endswith("/json"):
+            return failure(request, 415, ("JSON_REQUIRED", "Send uncompressed application/json."))
+        if exc.status_code in (409, 422) and isinstance(exc.detail, dict) and "correction" in exc.detail:
+            return failure(request, exc.status_code, ("CORRECTION", exc.detail["correction"]))
         if exc.status_code == 413 and exc.detail == "SCHEMA_TOO_LARGE":
             return failure(request, 413, (exc.detail, "Reduce schema settings to 128 KiB or less."))
         if exc.status_code == 422 and isinstance(exc.detail, dict) and "schema" in exc.detail:
@@ -109,6 +114,8 @@ def create_app(settings: Settings, *, test_connection=None):
 
     @api.exception_handler(InvalidCSV)
     async def csv_error(request, exc):
+        if isinstance(exc, InvalidJSON):
+            return failure(request, 422, ("INVALID_JSON", str(exc)))
         return failure(request, 422, ("INVALID_CSV", str(exc)))
 
     @api.exception_handler(RequestValidationError)
@@ -135,6 +142,7 @@ def create_app(settings: Settings, *, test_connection=None):
 
     api.include_router(sessions.router, prefix=PREFIX)
     api.include_router(imports.router, prefix=PREFIX)
+    api.include_router(corrections.router, prefix=PREFIX)
     return api
 
 

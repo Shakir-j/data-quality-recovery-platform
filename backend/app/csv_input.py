@@ -32,11 +32,11 @@ def settings_digest(settings):
     return digest(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode())
 
 
-def check_name(name: str):
-    if (not name.lower().endswith(".csv") or not name[:-4].strip(" .")
+def check_name(name: str, extension=".csv"):
+    if (not name.lower().endswith(extension) or not name[:-len(extension)].strip(" .")
             or len(name) > 128 or re.search(r'[\\/:*?"<>|]', name)
             or any(unicodedata.category(c).startswith("C") for c in name)):
-        raise InvalidCSV("Choose a .csv filename without paths or control characters.")
+        raise InvalidCSV(f"Choose a {extension} filename without paths or control characters.")
 
 
 def records(data: bytes):

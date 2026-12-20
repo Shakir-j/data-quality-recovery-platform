@@ -69,14 +69,18 @@ def reconcile(factory, job, checkpoint, rows, schema):
                     accepted.setdefault(key, (candidate.ordinal, candidate.valid_from, values))
 
     for row, values, key in pending:
-        original = accepted.get(key)
-        if original is None:
-            row["outcome"] = "accepted"
+        classify(row, values, accepted.get(key))
+        if row["outcome"] == "accepted":
             accepted[key] = (row["ordinal"], row["valid_from"], values)
-        else:
-            ordinal, revision, previous = original
-            row.update(outcome="duplicate" if previous == values else "conflict",
-                       related_ordinal=ordinal, related_valid_from=revision, related_outcome="accepted")
+
+
+def classify(row, values, original):
+    if original is None:
+        row["outcome"] = "accepted"
+        return
+    ordinal, revision, previous = original
+    row.update(outcome="duplicate" if previous == values else "conflict",
+               related_ordinal=ordinal, related_valid_from=revision, related_outcome="accepted")
 
 
 def relationship(schema, row, original):

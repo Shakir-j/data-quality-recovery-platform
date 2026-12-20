@@ -1,0 +1,9 @@
+[
+  {"order_id":"0001","customer":"A","amount":-1},
+  {"order_id":"0001","customer":"A","amount":10.00},
+  {"order_id":"0002","customer":"B","amount":20},
+  {"order_id":"0002","customer":"B","amount":25},
+  {"order_id":"0003","customer":null,"amount":30},
+  {"order_id":"0004","customer":"D","amount":40},
+  {"order_id":"0001","customer":"A","amount":10.0}
+]
