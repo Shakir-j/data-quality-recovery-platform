@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { problemText, request, type ImportDetail, type Page, type ResultRow } from './api'
 import { Feedback, Pager, pages, useData } from './controls'
+import { Correction, CorrectionHistory } from './Corrections'
 import { Icon } from './Icon'
 
+type Route = (suffix: string) => string
 type Rule = { columns: number[]; code: string; message: string }
 type Summary = {
   accepted?: number; duplicate?: number; conflict?: number
@@ -12,6 +14,7 @@ type Summary = {
   missing: number[]; invalid_by_column: number[]
 }
 type Inspection = ResultRow & {
+  editable?: boolean; uploaded?: string[]; uploaded_types?: string[]; revision?: number
   original?: string[]; reason?: string; differences?: number[]
   issues: Record<string, Rule> }
 type Affected = { ordinal: number; fields: string[]; issues: string[] }
@@ -28,8 +31,8 @@ function Finding({ rule, names, fields }: { rule: Rule; names: string[]; fields:
   </div>
 }
 
-function Inspect({ path, n, names, navigate }: { navigate: (n: number) => void; path: string; n: number; names: string[] }) {
-  const { data, feedback } = useData<Inspection>(path + '/results/' + n)
+function Inspect({ path, n, names, navigate, edit, refresh }: { edit: string; refresh: () => void; navigate: (n: number) => void; path: Route; n: number; names: string[] }) {
+  const { data, feedback } = useData<Inspection>(path('/results/' + n))
   if (!data || feedback) return feedback
   return <section className="record-detail" aria-label={'Record ' + n}>
     <h3>Record {n} · {data.outcome}</h3>
@@ -48,21 +51,33 @@ function Inspect({ path, n, names, navigate }: { navigate: (n: number) => void; 
           <td>{JSON.stringify(data.original![i])}</td><td>{JSON.stringify(data.fields[i])}</td>
         </tr>)}</tbody></table>
     </>}
-    {!data.original && <><h4>Original fields</h4>
+    {!data.original && <><h4>{data.uploaded ? 'Current fields' : 'Original fields'}</h4>
     <div className="raw-fields">
       {Array.from({length: Math.max(names.length, data.fields.length)}, (_, j) =>
         <div key={j}><strong>{names[j] ?? 'Extra field ' + (j + 1)}</strong>
           <code>{data.fields[j] === undefined ? 'Absent' : JSON.stringify(data.fields[j])}</code></div>)}
     </div></>}
+    {data.value_types && <p className="support">JSON fields · {data.value_types.map((t,i) =>
+      names[i] + ' (' + (t === 'string' && data.fields[i] === '' ? 'empty string' : t) + ')').join(' · ')}</p>}
+    {data.uploaded && <details className="correction"><summary>Uploaded values</summary>
+      {names.map((name, i) => <p key={i}>{name} <code>{JSON.stringify(data.uploaded![i])}</code>
+        {data.uploaded_types && ' · ' + data.uploaded_types[i]}</p>)}</details>}
+    {data.editable && data.revision && <Correction path={edit} fields={data.fields} names={names}
+      ordinal={n} revision={data.revision} refresh={refresh} />}
+    {data.editable === false && <p className="support">{data.outcome === 'invalid'
+      ? 'Uneven fields cannot be mapped safely. Repair the source and reimport.'
+      : 'Accepted records and exact duplicates are read-only.'}</p>}
   </section>
 }
 
-function Records({ path, names, reconciled }: { reconciled: boolean; path: string; names: string[] }) {
+function Records({ path, names, reconciled, edit, refresh }: {
+  reconciled: boolean; path: Route; names: string[]; edit: string; refresh: () => void
+}) {
   const [offset, setOffset] = useState(0)
   const [filter, setFilter] = useState('')
   const [selected, setSelected] = useState<number>()
-  const { data, feedback } = useData<Page<ResultRow>>(path + '/results?limit=20&offset=' + offset +
-    (filter ? '&outcome=' + filter : ''))
+  const { data, feedback } = useData<Page<ResultRow>>(path('/results?limit=20&offset=' + offset +
+    (filter ? '&outcome=' + filter : '')))
   function move(n: number) { setSelected(undefined); setOffset(n) }
   return <section className="card validation-list">
     <div className="card-heading"><h2>Records</h2>
@@ -73,7 +88,7 @@ function Records({ path, names, reconciled }: { reconciled: boolean; path: strin
           : <option value="valid">Valid only</option>}
         <option value="invalid">Invalid only</option></select></div>
     {feedback || (data && (!data.total ? <p className="notice">No records match this filter.</p> : <>
-      {selected !== undefined && <Inspect n={selected} names={names} path={path}
+      {selected !== undefined && <Inspect key={selected} edit={edit} refresh={refresh} n={selected} names={names} path={path}
         navigate={n => { setFilter(''); setOffset(Math.floor((n - 1) / 20) * 20); setSelected(n) }} />}
       <div className="scroll" tabIndex={0} role="region" aria-label="Validated records">
         <table><thead><tr><th>Record</th><th>Outcome</th>
@@ -95,11 +110,11 @@ function Records({ path, names, reconciled }: { reconciled: boolean; path: strin
   </section>
 }
 
-function Findings({ stats, names, path }: { stats: Summary; names: string[]; path: string }) {
+function Findings({ stats, names, path }: { stats: Summary; names: string[]; path: Route }) {
   const [rule, setRule] = useState('')
   const [offset, setOffset] = useState(0)
-  const { data, feedback } = useData<Page<Affected>>(path + '/findings?limit=5&offset=' + offset +
-    (rule ? '&rule=' + encodeURIComponent(rule) : ''))
+  const { data, feedback } = useData<Page<Affected>>(path('/findings?limit=5&offset=' + offset +
+    (rule ? '&rule=' + encodeURIComponent(rule) : '')))
   return <section className="card validation-list">
     <div className="card-heading"><h2>Findings</h2>
       <select aria-label="Filter findings" value={rule} onChange={e => { setRule(e.target.value); setOffset(0) }}>
@@ -117,14 +132,14 @@ function Findings({ stats, names, path }: { stats: Summary; names: string[]; pat
   </section>
 }
 
-function Downloads({ path, id, reconciled }: { reconciled: boolean; path: string; id: string }) {
+function Downloads({ path, id, reconciled }: { reconciled: boolean; path: Route; id: string }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   async function download(kind: string) {
     setBusy(kind)
     setError('')
     try {
-      const blob = await (await request(path + '/export?kind=' + kind)).blob()
+      const blob = await (await request(path('/export?kind=' + kind))).blob()
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
       link.download = kind + '-' + id + (kind === 'findings' || kind === 'reconciliation' ? '.json' : '.csv')
@@ -142,19 +157,24 @@ function Downloads({ path, id, reconciled }: { reconciled: boolean; path: string
         <Icon name="download" size={16} />{busy === k ? 'Preparing…' : label}</button>)}</div>
     {error && <Feedback message={error} />}
     <p className="export-note">CSV protects formula prefixes. Invalid CSV can contain uneven rows.{' '}
-      {reconciled ? 'Reconciliation JSON includes all original rows and match references. Findings JSON covers invalid rows.'
+      {reconciled ? 'Reconciliation JSON includes this revision’s rows and match references. Findings JSON covers invalid rows.'
         : 'The JSON report includes original values for investigation.'}</p>
   </>
 }
 
-export function ValidationResults({ item }: { item: ImportDetail }) {
-  const path = '/imports/' + item.id
-  const { data, feedback } = useData<Summary>(path + '/summary')
+export function ValidationResults({ item, refresh = () => window.location.reload() }: {
+  item: ImportDetail; refresh?: () => void
+}) {
+  const base = '/imports/' + item.id
+  const path = (suffix: string) => base + suffix +
+    (item.revision ? (suffix.includes('?') ? '&' : '?') + 'revision=' + item.revision : '')
+  const { data, feedback } = useData<Summary>(path('/summary'))
   if (!data || feedback) return feedback
   const reconciled = data.accepted !== undefined
   return <>
     <section className="card profile">
       <h2>{reconciled ? 'Reconciliation summary' : 'Validation summary'}</h2>
+      {reconciled && item.revision && <p role="status">Revision {item.revision} · Inspect an invalid or conflicting record to propose a correction.</p>}
       {reconciled && <div className="outcomes">{[
         ['Accepted', data.accepted, data.accepted_percent], ['Duplicates', data.duplicate, data.duplicate_percent],
         ['Conflicts', data.conflict, data.conflict_percent], ['Invalid', data.invalid, data.invalid_percent],
@@ -177,8 +197,9 @@ export function ValidationResults({ item }: { item: ImportDetail }) {
       </details>
       <Downloads reconciled={reconciled} path={path} id={item.id} />
     </section>
+    {item.revision && item.revision > 1 && <CorrectionHistory names={item.columns} path={path('/corrections')} />}
     {data.invalid ? <Findings stats={data} names={item.columns} path={path} /> :
       <p className="notice">No findings. All records passed the confirmed rules.</p>}
-    <Records reconciled={reconciled} path={path} names={item.columns} />
+    <Records reconciled={reconciled} path={path} names={item.columns} edit={base + '/corrections'} refresh={refresh} />
   </>
 }

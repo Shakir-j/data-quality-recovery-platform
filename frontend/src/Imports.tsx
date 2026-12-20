@@ -38,7 +38,7 @@ export function History({ revision, workspaceId, completed = false, recovery = f
     {feedback || (data && (data.total === 0 ?
       <div className="empty"><img src="/empty.svg" width="308" height="152" alt="" />
         <h3>{recovery ? 'No interruptions or findings' : completed ? 'No completed imports yet' : 'No imports yet'}</h3>
-        <p>{recovery ? 'Check import history for current progress.' : completed ? 'Finish a draft to see results here.' : 'Start a new import to preview your first CSV file.'}</p></div> :
+        <p>{recovery ? 'Check import history for current progress.' : completed ? 'Finish a draft to see results here.' : 'Start a new import to preview a CSV or JSON file.'}</p></div> :
       <>
         <div className="list-header history-grid" aria-hidden="true">
           <span>File</span><span>Records</span><span>Status</span><span>Uploaded</span>
@@ -60,18 +60,27 @@ function Back() {
 }
 
 export function NewImport({ workspaceId }: { workspaceId: string }) {
+  const [jsonMode, setJsonMode] = useState(false)
+  const [text, setText] = useState('')
   const picker = useRef<HTMLInputElement>(null)
   const [drag, setDrag] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [selection, setSelection] = useState<{ file: File; key: string }>()
-  function choose(input: FileList | null) {
+  function mode(json: boolean) {
+    if (json !== jsonMode) {
+      setJsonMode(json); setSelection(undefined); setText(''); setError('')
+    }
+  }
+  function choose(input: ArrayLike<File> | null, pasted = false) {
     if (busy || !input?.length) return
     setError('')
     setSelection(undefined)
     const file = input[0]!
-    if (input.length !== 1 || !/\.csv$/i.test(file.name)) setError('Select one CSV file.')
-    else if (!file.size || file.size > 4194304) setError('Choose a non-empty CSV up to 4 MiB.')
+    if (!pasted) setText('')
+    if (input.length !== 1 || !file.name.toLowerCase().endsWith(jsonMode ? '.json' : '.csv'))
+      setError(jsonMode ? 'Select one JSON file.' : 'Select one CSV file.')
+    else if (!file.size || file.size > 4194304) setError('Choose a non-empty file up to 4 MiB.')
     else setSelection({ file, key: crypto.randomUUID() })
   }
   async function upload() {
@@ -80,7 +89,7 @@ export function NewImport({ workspaceId }: { workspaceId: string }) {
     setError('')
     try {
       const query = new URLSearchParams({ filename: selection.file.name, workspace_id: workspaceId })
-      const response = await request('/imports?' + query, 'POST', selection)
+      const response = await request((jsonMode ? '/imports/json?' : '/imports?') + query, 'POST', selection)
       const item: ImportDetail = await response.json()
       if (location.hash === '#/new') location.hash = '/imports/' + item.id
     } catch (problem) { setError(problemText(problem)) }
@@ -89,22 +98,40 @@ export function NewImport({ workspaceId }: { workspaceId: string }) {
   return <>
     <Back />
     <div className="heading"><div><h1>New import</h1>
-      <p>Upload a CSV file and review its structure before processing.</p></div></div>
+      <p>Review your CSV or flat JSON data before processing.</p></div></div>
     <section className="card upload-card">
       <h2>Source file</h2>
-      <input type="file" aria-label="CSV file" accept=".csv,text/csv" hidden ref={picker}
+      <div className="source-mode" role="group" aria-label="Source format">
+        <button className="button" disabled={busy} aria-pressed={!jsonMode} onClick={() => mode(false)}>CSV</button>
+        <button className="button" disabled={busy} aria-pressed={jsonMode} onClick={() => mode(true)}>JSON</button>
+      </div>
+      <input type="file" aria-label={jsonMode ? 'JSON file' : 'CSV file'}
+        accept={jsonMode ? '.json,application/json' : '.csv,text/csv'} hidden ref={picker}
         onChange={e => { choose(e.target.files); e.target.value = '' }} />
       <button className={'drop-zone' + (drag ? ' dragging' : '')} type="button" disabled={busy}
         onClick={() => picker.current?.click()}
         onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
         onDrop={e => { e.preventDefault(); setDrag(false); choose(e.dataTransfer.files) }}>
         <span className="upload-icon"><Icon name={selection ? 'file' : 'upload'} size={26} /></span>
-        <strong>{selection ? selection.file.name : 'Drop a CSV file here'}</strong>
+        <strong>{selection ? selection.file.name : jsonMode ? 'Drop a JSON file here' : 'Drop a CSV file here'}</strong>
         <span>{selection ? size(selection.file.size) : 'UTF-8 · Up to 4 MiB and 10,000 records'}</span>
         <span className="button">{selection ? 'Change file' : 'Choose file'}</span>
       </button>
-      <p className="support">Use comma separators and a header with up to 64 unique column names.
-        Quoted commas, line breaks and leading zeros are supported.</p>
+      {jsonMode ? <div className="json-input">
+        <label>Or paste JSON
+          <textarea value={text} rows={6} disabled={busy} spellCheck={false}
+            placeholder={'[{"order_id":"0001","customer":"A","amount":10.00}]'}
+            onChange={e => {
+              const raw = e.target.value
+              setText(raw)
+              if (!raw) { setSelection(undefined); setError(''); return }
+              choose([new File([raw], 'records.json', {type:'application/json'})], true)
+            }} />
+        </label>
+        <p className="support">One flat object or an array. The first object defines all columns.
+          Omitted properties, null and empty strings count as missing. Quote IDs to keep leading zeros.</p>
+      </div> : <p className="support">Use comma separators and a header with up to 64 unique column names.
+        Quoted commas, line breaks and leading zeros are supported.</p>}
       {error && <Feedback message={error} />}
       <div className="upload-actions">
         <span>Use public or synthetic data. Uploaded files stay in local storage.</span>
@@ -182,7 +209,7 @@ export function ImportView({ id }: { id: string }) {
     <Back />
     <div className="heading">
       <div><h1>{item.filename}</h1>
-        <p>{size(item.byte_count)} · {pages(item.total)} records · {item.columns.length} columns</p>
+        <p>{item.parser === 'flat-json-v1' && 'JSON · '}{size(item.byte_count)} · {pages(item.total)} records · {item.columns.length} columns</p>
       </div>
       {draft && !validation && <button className="button primary" disabled={busy} onClick={() => action('start')}>
         {busy ? 'Starting…' : 'Start processing'}<Icon name="right" size={16} /></button>}
@@ -216,7 +243,7 @@ export function ImportView({ id }: { id: string }) {
       <details><summary>File fingerprint</summary><code>SHA-256 · {item.fingerprint}</code></details>
     </section>
     {validation && <SchemaPanel path={path} draft={draft} started={retry} />}
-    {done ? (validation ? <ValidationResults item={item} /> : <Results item={item} />) :
+    {done ? (validation ? <ValidationResults key={item.revision} item={item} refresh={retry} /> : <Results item={item} />) :
       <section className="card">
         <div className="card-heading"><h2>File preview</h2><span>First {item.preview.length} records</span></div>
         <Grid columns={item.columns} preview rows={item.preview.map((fields, i) => ({

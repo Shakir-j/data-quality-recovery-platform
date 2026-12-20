@@ -5,14 +5,14 @@ export class ConnectionError extends Error {
   constructor(public problem: Problem) { super(problem) }
 }
 
-export async function request(path: string, method = 'GET', upload?: { file: File; key: string }, json?: object): Promise<Response> {
+export async function request(path: string, method = 'GET', upload?: { file: File; key: string }, json?: object, receipt?: string): Promise<Response> {
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), upload ? 30000 : 10000)
   try {
     const response = await fetch('/api/v1' + path, {
       method,
       credentials: 'same-origin',
-      headers: { 'X-DQP-Request': '1', ...(json ? { 'Content-Type': 'application/json' } : {}), ...(upload ? { 'Content-Type': 'text/csv', 'Idempotency-Key': upload.key } : {}) },
+      headers: { 'X-DQP-Request': '1', ...(receipt ? { 'Idempotency-Key': receipt } : {}), ...(json ? { 'Content-Type': 'application/json' } : {}), ...(upload ? { 'Content-Type': upload.file.name.toLowerCase().endsWith('.json') ? 'application/json' : 'text/csv', 'Idempotency-Key': upload.key } : {}) },
       body: json ? JSON.stringify(json) : upload?.file,
       signal: controller.signal,
       cache: 'no-store',
@@ -71,6 +71,6 @@ export type ImportItem = {
   status: 'preview' | 'queued' | 'running' | 'interrupted' | 'completed' | 'failed'
   checkpoint: number; processed: number; rejected: number; attempt: number; error: string | null
 }
-export type ImportDetail = ImportItem & { columns: string[]; preview: string[][]; fingerprint: string; processor?: string; config_digest?: string | null; attempt_limit?: number }
-export type ResultRow = { ordinal: number; fields: string[]; outcome: string; empty_cells: number; related_ordinal?: number; related_valid_from?: number }
+export type ImportDetail = ImportItem & { columns: string[]; preview: string[][]; fingerprint: string; processor?: string; parser?: string; config_digest?: string | null; attempt_limit?: number; revision?: number }
+export type ResultRow = { ordinal: number; fields: string[]; outcome: string; value_types?: string[]; empty_cells: number; related_ordinal?: number; related_valid_from?: number }
 export type Page<T> = { items: T[]; total: number }

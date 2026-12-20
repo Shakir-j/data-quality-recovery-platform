@@ -278,3 +278,41 @@ test.each(['duplicate','conflict'])('inspect %s and navigate to earliest accepte
   fireEvent.click(screen.getByText('Open accepted record #1'))
   await screen.findByText('Record 1 · accepted')
 })
+
+test('editing requires a preview and deliberate approval, with a stable retry key', async () => {
+  const refresh = vi.fn()
+  const fetch = transport().mockImplementation(async (url, init) => {
+    const path = String(url)
+    if (path.includes('/summary?revision=1')) return Response.json({...summary, accepted: 19, duplicate:0,
+      conflict:0, accepted_percent:76, duplicate_percent:0, conflict_percent:0, invalid_percent:24})
+    if (path.includes('/findings?')) return Response.json({items: [], total: 0})
+    if (path.includes('/results?')) return Response.json({items:[row], total:1})
+    if (path.includes('/results/1?')) return Response.json({...row, editable:true, revision:1, issues:{[key]:rule}})
+    if (path.endsWith('/preview')) return Response.json({before:row.fields, after:['4.30'], outcome:'accepted',
+      previous:'invalid', issues:{}, preview_digest:'digest'})
+    if (path.endsWith('/approve')) {
+      expect(JSON.parse(String(init?.body)).preview_digest).toBe('digest')
+      if (fetch.mock.calls.filter(([u]) => String(u).endsWith('approve')).length === 1) throw Error('offline')
+      return Response.json({revision:2})
+    }
+    throw Error('Unexpected request')
+  })
+  render(<ValidationResults item={{...item, revision:1}} refresh={refresh} />)
+  fireEvent.click(await screen.findByText('Inspect #1'))
+  for (const discard of [true, false]) {
+    fireEvent.click(await screen.findByText('Correct record'))
+    fireEvent.click(screen.getByLabelText('Change price'))
+    fireEvent.change(screen.getByLabelText('Replacement for price'), {target:{value:'4.30'}})
+    fireEvent.click(screen.getByText('Preview correction'))
+    await screen.findByText('invalid → accepted')
+    expect(refresh).not.toHaveBeenCalled()
+    if (discard) fireEvent.click(screen.getByText('Discard'))
+  }
+  fireEvent.click(screen.getByText('Approve correction'))
+  fireEvent.click(await screen.findByText('Retry approval'))
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  const keys = fetch.mock.calls.filter(([u]) => String(u).endsWith('approve'))
+    .map(([,init]) => new Headers(init?.headers).get('Idempotency-Key'))
+  expect(keys[0]).toBeTruthy()
+  expect(keys).toEqual([keys[0],keys[0]])
+})

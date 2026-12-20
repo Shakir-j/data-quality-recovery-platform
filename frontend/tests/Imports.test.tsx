@@ -130,3 +130,21 @@ test('upload capacity errors preserve the selection and show retry advice', asyn
   expect((await screen.findByRole('alert')).textContent).toContain('Retry with the same file')
   expect(screen.getByText('demo.csv')).toBeTruthy()
 })
+
+test('JSON paste submits the original text and keeps the same key on retry', async () => {
+  const fetch = transport().mockRejectedValue(new Error('offline'))
+  render(<NewImport workspaceId={workspaceId} />)
+  fireEvent.click(screen.getByText('JSON'))
+  const raw = '{"id":"001","amount":12345678901234567890.1000}'
+  fireEvent.change(screen.getByLabelText('Or paste JSON'), {target:{value:raw}})
+  for (let i=0; i<2; i++) {
+    fireEvent.click(screen.getByText('Upload & preview'))
+    await screen.findByRole('alert')
+  }
+  const [url, init] = fetch.mock.calls[0]!
+  const retry = fetch.mock.calls[1]![1]
+  expect(String(url)).toContain('/imports/json?filename=records.json')
+  expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
+  expect(await (init?.body as File).text()).toBe(raw)
+  expect(new Headers(init?.headers).get('Idempotency-Key')).toEqual(new Headers(retry?.headers).get('Idempotency-Key'))
+})
