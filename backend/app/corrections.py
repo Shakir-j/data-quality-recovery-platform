@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from starlette.concurrency import run_in_threadpool
 
 from .csv_input import MAX_FIELD, MAX_RECORD, settings_digest
-from .database import corrections, findings, jobs, versions, workspaces
+from .database import analysis, corrections, findings, jobs, versions, workspaces
 from .imports import authorize, completed, confirmed, definition, owner, unique_keys
 from .reconciliation import canonical, classify, fingerprint, identity, relationship
 from .validation import Index, Strict, Validator
@@ -190,6 +190,10 @@ def approve_change(request, import_id, approval, key):
         ).values(**updates))
         if result.rowcount != 1:
             fail("Workspace or revision changed. Reload before correcting.")
+        db.execute(analysis.update().where(
+            analysis.c.workspace_id == workspace, analysis.c.import_id == item.id,
+            analysis.c.revision == item.revision, analysis.c.status.in_(("queued", "running", "retry"))
+        ).values(status="cancelled", updated_at=sa.func.clock_timestamp()))
         return {"revision": row["valid_from"], "ordinal": old.ordinal}
 
 

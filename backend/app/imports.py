@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from . import json_input
+from .database import analysis
 from .csv_input import (CHUNK, MAX_BYTES, SETTINGS, InvalidCSV, check_name, digest,
                         inspect_csv, settings_digest, spreadsheet_cell)
 from .database import chunks, configs, corrections, findings, imports, jobs, receipts, versions, workspaces
@@ -68,8 +69,18 @@ class Detail(Summary):
             return {"valid": self.processed, "invalid": self.rejected}
         return {"processed": self.processed, "wrong_width": self.rejected}
 
+class HistoryItem(Summary):
+    processor: str
+    duplicates: int
+    conflicts: int
+    revision: int
+    analysis_status: str | None
+    flagged: int | None
+    insufficient: bool
+
+
 class History(BaseModel):
-    items: list[Summary]
+    items: list[HistoryItem]
     total: int
 
 
@@ -112,7 +123,17 @@ def select_imports(workspace, detailed=False):
                         jobs.c.profile.label("saved_profile"), imports.c.columns, imports.c.preview, imports.c.fingerprint,
                         imports.c.settings["parser"].as_string().label("parser"),
                         imports.c.settings["processor"].as_string().label("processor"), jobs.c.config_digest])
-    return (sa.select(*columns).select_from(imports.outerjoin(jobs))
+    source = imports.outerjoin(jobs)
+    if not detailed:
+        source = source.outerjoin(analysis, sa.and_(
+            analysis.c.import_id == jobs.c.import_id, analysis.c.revision == jobs.c.revision))
+        columns.extend([imports.c.settings["processor"].as_string().label("processor"),
+                        sa.func.coalesce(jobs.c.duplicates, 0).label("duplicates"),
+                        sa.func.coalesce(jobs.c.conflicts, 0).label("conflicts"),
+                        sa.func.coalesce(jobs.c.revision, 1).label("revision"),
+                        analysis.c.status.label("analysis_status"), analysis.c.flagged,
+                        analysis.c.report["reason"].as_string().is_not(None).label("insufficient")])
+    return (sa.select(*columns).select_from(source)
             .where(imports.c.workspace_id == workspace))
 
 

@@ -290,13 +290,15 @@ def run_once(factory, import_id=None):
 
 
 def main():
+    from .analysis import run_once as analyse_once
     engine = make_engine(Settings.load())
     factory = sessionmaker(engine)
     delay = 1
     try:
         while True:
             try:
-                if not run_once(factory):
+                ingested = run_once(factory)
+                if not analyse_once(factory) and not ingested:
                     time.sleep(1)
                 delay = 1
             except Exception as exc:
