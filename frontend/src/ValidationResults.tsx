@@ -3,6 +3,7 @@ import { problemText, request, type ImportDetail, type Page, type ResultRow } fr
 import { Feedback, Pager, pages, useData } from './controls'
 import { Correction, CorrectionHistory } from './Corrections'
 import { Icon } from './Icon'
+import { Analytics, Distribution } from './Analytics'
 
 type Route = (suffix: string) => string
 type Rule = { columns: number[]; code: string; message: string }
@@ -44,12 +45,13 @@ function Inspect({ path, n, names, navigate, edit, refresh }: { edit: string; re
         : 'The business key matches, but the highlighted values differ.'} <code>{data.reason}</code></p>
       <button type="button" className="text-link" onClick={() => navigate(data.related_ordinal!)}>
         Open accepted record #{data.related_ordinal}</button>
+      <div className="scroll" tabIndex={0} role="region" aria-label="Record comparison">
       <table className="comparison-table"><thead><tr><th>Column</th><th>Accepted #{data.related_ordinal}</th>
         <th>Current #{n}</th></tr></thead><tbody>{names.map((name, i) =>
         <tr key={i} className={data.differences?.includes(i) ? 'differs' : undefined}>
           <th>{name}{data.differences?.includes(i) && <small>Different</small>}</th>
           <td>{JSON.stringify(data.original![i])}</td><td>{JSON.stringify(data.fields[i])}</td>
-        </tr>)}</tbody></table>
+        </tr>)}</tbody></table></div>
     </>}
     {!data.original && <><h4>{data.uploaded ? 'Current fields' : 'Original fields'}</h4>
     <div className="raw-fields">
@@ -76,10 +78,11 @@ function Records({ path, names, reconciled, edit, refresh }: {
   const [offset, setOffset] = useState(0)
   const [filter, setFilter] = useState('')
   const [selected, setSelected] = useState<number>()
+  const [origin,setOrigin] = useState<{n:number; filter:string; offset:number}>()
   const { data, feedback } = useData<Page<ResultRow>>(path('/results?limit=20&offset=' + offset +
     (filter ? '&outcome=' + filter : '')))
-  function move(n: number) { setSelected(undefined); setOffset(n) }
-  return <section className="card validation-list">
+  function move(n: number) { setSelected(undefined); setOrigin(undefined); setOffset(n) }
+  return <section className="card validation-list" id="records" tabIndex={-1}>
     <div className="card-heading"><h2>Records</h2>
       <select aria-label="Filter records" value={filter} onChange={e => { setFilter(e.target.value); move(0) }}>
         <option value="">All records</option>
@@ -88,8 +91,11 @@ function Records({ path, names, reconciled, edit, refresh }: {
           : <option value="valid">Valid only</option>}
         <option value="invalid">Invalid only</option></select></div>
     {feedback || (data && (!data.total ? <p className="notice">No records match this filter.</p> : <>
+      {origin && <button className="text-link return-record" onClick={() => {
+        setFilter(origin.filter); setOffset(origin.offset); setSelected(origin.n); setOrigin(undefined)
+      }}>← Return to record #{origin.n}</button>}
       {selected !== undefined && <Inspect key={selected} edit={edit} refresh={refresh} n={selected} names={names} path={path}
-        navigate={n => { setFilter(''); setOffset(Math.floor((n - 1) / 20) * 20); setSelected(n) }} />}
+        navigate={n => { setOrigin({n:selected,filter,offset}); setFilter(''); setOffset(Math.floor((n - 1) / 20) * 20); setSelected(n) }} />}
       <div className="scroll" tabIndex={0} role="region" aria-label="Validated records">
         <table><thead><tr><th>Record</th><th>Outcome</th>
           {Array.from({length: Math.max(names.length, ...data.items.map(r => r.fields.length))}, (_, j) =>
@@ -97,7 +103,7 @@ function Records({ path, names, reconciled, edit, refresh }: {
           <tbody>{data.items.map(row => <tr key={row.ordinal} className={row.outcome === 'invalid' ? 'ragged' : ''}>
             <th><button className="text-link" aria-expanded={selected === row.ordinal}
               onClick={e => {
-                setSelected(selected === row.ordinal ? undefined : row.ordinal)
+                setOrigin(undefined); setSelected(selected === row.ordinal ? undefined : row.ordinal)
                 e.currentTarget.closest('section')?.scrollIntoView?.({ block: 'start' })
               }}>{selected === row.ordinal ? 'Close' : 'Inspect'} #{row.ordinal}</button></th>
             <td>{row.outcome}{row.related_ordinal && ' → #' + row.related_ordinal}</td>
@@ -115,7 +121,7 @@ function Findings({ stats, names, path }: { stats: Summary; names: string[]; pat
   const [offset, setOffset] = useState(0)
   const { data, feedback } = useData<Page<Affected>>(path('/findings?limit=5&offset=' + offset +
     (rule ? '&rule=' + encodeURIComponent(rule) : '')))
-  return <section className="card validation-list">
+  return <section className="card validation-list" id="findings" tabIndex={-1}>
     <div className="card-heading"><h2>Findings</h2>
       <select aria-label="Filter findings" value={rule} onChange={e => { setRule(e.target.value); setOffset(0) }}>
         <option value="">All rules</option>
@@ -149,7 +155,7 @@ function Downloads({ path, id, reconciled }: { reconciled: boolean; path: Route;
     finally { setBusy('') }
   }
   return <>
-    <div className="downloads">{Object.entries(reconciled ? {
+    <div className="downloads" id="exports" tabIndex={-1}>{Object.entries(reconciled ? {
       accepted: 'Accepted CSV', duplicate: 'Duplicates CSV', conflict: 'Conflicts CSV',
       invalid: 'Invalid CSV', reconciliation: 'Reconciliation JSON', findings: 'Findings JSON',
     } : {valid: 'Valid CSV', invalid: 'Invalid CSV', findings: 'Findings JSON'})
@@ -172,7 +178,7 @@ export function ValidationResults({ item, refresh = () => window.location.reload
   if (!data || feedback) return feedback
   const reconciled = data.accepted !== undefined
   return <>
-    <section className="card profile">
+    <section className="card profile" id="quality" tabIndex={-1}>
       <h2>{reconciled ? 'Reconciliation summary' : 'Validation summary'}</h2>
       {reconciled && item.revision && <p role="status">Revision {item.revision} · Inspect an invalid or conflicting record to propose a correction.</p>}
       {reconciled && <div className="outcomes">{[
@@ -180,6 +186,7 @@ export function ValidationResults({ item, refresh = () => window.location.reload
         ['Conflicts', data.conflict, data.conflict_percent], ['Invalid', data.invalid, data.invalid_percent],
       ].map(([label, count, rate]) => <div key={label}><small>{label}</small>
         <strong>{pages(Number(count))}</strong> <span>{rate}%</span></div>)}</div>}
+      {reconciled && <Distribution counts={[data.accepted!,data.duplicate!,data.conflict!,data.invalid]}/>}
       <div className="metrics">{[
         ['Total records', pages(data.total)], [reconciled ? 'Passed validation' : 'Valid', pages(data.valid)],
         ...(!reconciled ? [['Invalid', pages(data.invalid)]] : []),
@@ -190,13 +197,15 @@ export function ValidationResults({ item, refresh = () => window.location.reload
       <details><summary>Column profile and rule counts</summary>
         <p>Missing counts include optional fields. Each affected column counts a record once.
           Uneven rows count only at record level.</p>
-        <div className="scroll"><table><thead><tr><th>Column</th><th>Missing</th><th>Invalid records</th></tr></thead>
+        <div className="scroll" tabIndex={0} role="region" aria-label="Column quality"><table><thead><tr><th>Column</th><th>Missing</th><th>Invalid records</th></tr></thead>
           <tbody>{item.columns.map((name, i) => <tr key={i}><th>{name}</th>
-            <td>{data.missing[i]}</td><td>{data.invalid_by_column[i]}</td></tr>)}</tbody></table></div>
-        {Object.entries(data.rules).map(([k,r]) => <p key={k}>{title(r, item.columns)} · {data.counts[k]}</p>)}
+            <td>{data.missing[i]}</td><td>{data.invalid_by_column[i]} <meter aria-label={'Invalid '+name} min={0} max={data.total} value={data.invalid_by_column[i]} /></td></tr>)}</tbody></table></div>
+        {Object.entries(data.rules).map(([k,r]) => <p key={k}>{title(r, item.columns)} · {data.counts[k]} <meter aria-label={title(r,item.columns)} min={0} max={data.finding_count || 1} value={data.counts[k]} /></p>)}
       </details>
       <Downloads reconciled={reconciled} path={path} id={item.id} />
     </section>
+    {reconciled && item.revision && item.processor === 'reconciliation-v1' &&
+      <Analytics base={base} revision={item.revision} names={item.columns} accepted={data.accepted!} />}
     {item.revision && item.revision > 1 && <CorrectionHistory names={item.columns} path={path('/corrections')} />}
     {data.invalid ? <Findings stats={data} names={item.columns} path={path} /> :
       <p className="notice">No findings. All records passed the confirmed rules.</p>}

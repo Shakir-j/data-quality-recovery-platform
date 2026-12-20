@@ -104,6 +104,7 @@ function Identity({ config, change }: { config: Config; change?: (key: number[])
   if (!key) return null
   return <section className="identity" aria-label="Record identity">
     <h3>Record identity</h3>
+      {change && <p>Required fields need a value. A business key identifies the same entity across rows.</p>}
     <p><strong>{key.length ? 'Business key · ' + key.map(i => config.columns[i]!.name).join(' + ')
       : 'Full record · exact duplicates only'}</strong></p>
     <p>Only records that pass validation can match. The first accepted record in this file is the reference.

@@ -4,6 +4,7 @@ import { ValidationResults } from './ValidationResults'
 import { useRef, useState } from 'react'
 import { problemText, request, type ImportItem, type ImportDetail, type Page, type ResultRow } from './api'
 import { Icon } from './Icon'
+import { Overview } from './Analytics'
 
 const ongoing = (item: ImportItem) => ['queued', 'running', 'interrupted'].includes(item.status)
 const size = (bytes: number) => bytes < 1024 ? bytes + ' bytes' : (bytes / 1024).toFixed(1) + ' KiB'
@@ -23,7 +24,15 @@ function State({ item }: { item: ImportItem }) {
 }
 
 function historyActive(page: Page<ImportItem>) {
-  return page.items.some(ongoing)
+  return page.items.some(i => ongoing(i) || ['running','queued','retry'].includes(i.analysis_status ?? ''))
+}
+
+function analysisLabel(item: ImportItem) {
+  if (item.status !== 'completed' || item.processor !== 'reconciliation-v1') return null
+  const count = item.processed - (item.conflicts ?? 0) - (item.duplicates ?? 0)
+  if (item.insufficient || count < 40) return 'Insufficient data'
+  if (item.flagged != null) return item.flagged+' advisory flag'+(item.flagged === 1 ? '' : 's')
+  return item.analysis_status ? 'Analysis '+item.analysis_status : 'Analysis available'
 }
 
 export function History({ revision, workspaceId, completed = false, recovery = false }: {
@@ -31,32 +40,67 @@ export function History({ revision, workspaceId, completed = false, recovery = f
 }) {
   const [offset, setOffset] = useState(0)
   const filter = recovery ? '&recovery_only=true' : completed ? '&completed_only=true' : ''
-  const { data, feedback } = useData<Page<ImportItem>>('/imports?limit=8&offset=' + offset +
+  const [query,setQuery] = useState('')
+  const [status,setStatus] = useState('')
+  // A workspace holds at most 20 imports. Filter the complete inventory before paging.
+  const { data, feedback } = useData<Page<ImportItem>>('/imports?limit=20&offset=0' +
     '&workspace_id=' + workspaceId + filter, revision, historyActive)
-  return <section className="card imports" aria-labelledby="history-title">
+  const matches = data?.items.filter(row => row.filename.toLowerCase().includes(query.toLowerCase())
+    && (!status || row.status === status)) ?? []
+  const page = Math.min(offset,Math.max(0,Math.floor((matches.length-1)/8)*8))
+  return <>
+    {data && !feedback && !completed && !recovery && <Overview items={data.items}/>}
+    <section className="card imports" aria-labelledby="history-title">
     <div className="card-heading"><Icon name="history" size={20} /><h2 id="history-title">{recovery ? 'Imports to review' : completed ? 'Completed imports' : 'Import history'}</h2></div>
     {feedback || (data && (data.total === 0 ?
       <div className="empty"><img src="/empty.svg" width="308" height="152" alt="" />
         <h3>{recovery ? 'No interruptions or findings' : completed ? 'No completed imports yet' : 'No imports yet'}</h3>
-        <p>{recovery ? 'Check import history for current progress.' : completed ? 'Finish a draft to see results here.' : 'Start a new import to preview a CSV or JSON file.'}</p></div> :
+        <p>{recovery ? 'Check import history for current progress.' : completed ? 'Finish a draft to see results here.' : 'Import CSV or JSON to check quality, resolve conflicts and investigate unusual records.'}</p>
+        {!completed && !recovery && <a className="text-link" href="#/new">Try a synthetic example →</a>}</div> :
       <>
+        {data.total > 1 && <div className="history-tools">
+          <input type="search" aria-label="Search imports" placeholder="Search filenames" value={query}
+            onChange={e => {setQuery(e.target.value); setOffset(0)}} />
+          {!completed && <select aria-label="Processing status" value={status} onChange={e => {setStatus(e.target.value); setOffset(0)}}>
+            <option value="">All statuses</option>
+            {['preview','queued','running','interrupted','completed','failed'].map(s =>
+              <option key={s} value={s}>{s === 'preview' ? 'Ready to start' : s[0]!.toUpperCase()+s.slice(1)}</option>)}
+          </select>}
+        </div>}
+        {!matches.length && <p className="notice" role="status">No imports match these filters.</p>}
         <div className="list-header history-grid" aria-hidden="true">
           <span>File</span><span>Records</span><span>Status</span><span>Uploaded</span>
         </div>
-        {data.items.map(item => <a href={'#/imports/' + item.id} key={item.id} className="history-grid history-row">
-          <span className="file-label"><Icon name="file" /><strong>{item.filename}</strong></span>
+        {matches.slice(page,page+8).map(item => <a href={'#/imports/' + item.id} key={item.id} className="history-grid history-row">
+          <span className="file-label"><Icon name="file" /><span><strong>{item.filename}</strong>
+            {analysisLabel(item) && <small>{analysisLabel(item)} · Rev {item.revision}</small>}</span></span>
           <span>{pages(item.total)}<span className="mobile-label"> records</span></span>
           <State item={item} />
           <Timestamp value={item.created_at} />
           <Icon name="right" size={16} />
         </a>)}
-        <Pager offset={offset} change={setOffset} total={data.total} limit={8} />
+        <Pager offset={page} change={setOffset} total={matches.length} limit={8} />
       </>))}
-  </section>
+  </section></>
 }
 
 function Back() {
   return <a className="back text-link" href="#/dashboard">← Import history</a>
+}
+
+export function sampleFile(json: boolean) {
+  const rows = Array.from({length:100}, (_,i) => {
+    const units = 5+(i*7)%11+(i%2 ? 32 : 0)
+    return { order_id: 'D'+(1000+i), channel: i%2 ? 'Wholesale' : 'Retail', units,
+      amount: i === 8 ? '4800.00' : (units*(11.4+(i%7)*.2)).toFixed(2),
+      weight: i === 20 ? '96.50' : (units*(1.7+(i%5)*.05)).toFixed(2) }
+  })
+  const first = rows[0]!
+  rows.unshift({...first,order_id:''})
+  rows.push(first,{...first,amount:'99.00'})
+  const csv = [Object.keys(first).join(','),...rows.map(row => Object.values(row).join(','))].join('\n')
+  return new File([json ? JSON.stringify(rows) : csv], 'order-review.'+(json ? 'json' : 'csv'),
+    {type:json ? 'application/json' : 'text/csv'})
 }
 
 export function NewImport({ workspaceId }: { workspaceId: string }) {
@@ -104,6 +148,12 @@ export function NewImport({ workspaceId }: { workspaceId: string }) {
       <div className="source-mode" role="group" aria-label="Source format">
         <button className="button" disabled={busy} aria-pressed={!jsonMode} onClick={() => mode(false)}>CSV</button>
         <button className="button" disabled={busy} aria-pressed={jsonMode} onClick={() => mode(true)}>JSON</button>
+      </div>
+      <div className="demo-line">
+        <button className="text-link" disabled={busy} onClick={() => choose([sampleFile(jsonMode)])}>
+          Load synthetic {jsonMode ? 'JSON' : 'CSV'} example</button>
+        <span>103 orders · Choose <strong>order_id</strong> as the only business key after preview.
+          Explore missing keys, duplicates, conflicts and unusual shipments.</span>
       </div>
       <input type="file" aria-label={jsonMode ? 'JSON file' : 'CSV file'}
         accept={jsonMode ? '.json,application/json' : '.csv,text/csv'} hidden ref={picker}
@@ -218,6 +268,15 @@ export function ImportView({ id }: { id: string }) {
       {(item.status === 'failed' || (done && !item.processed)) && <a href="#/new" className="button primary">New import</a>}
     </div>
     {error && <Feedback message={error} />}
+    {done && item.processor === 'reconciliation-v1' && <nav className="jump" aria-label="Import sections">
+      {['quality','analysis',...(item.rejected ? ['findings'] : []),'records','exports'].map(id =>
+        <button key={id} className="text-link" onClick={() => {
+          const target = document.getElementById(id)
+          target?.focus({preventScroll:true})
+          target?.scrollIntoView?.({block:'start'})
+        }}>{id === 'analysis' ? 'Anomaly analysis' : id === 'records' ? 'Records & corrections' :
+          id[0]!.toUpperCase()+id.slice(1)}</button>)}
+    </nav>}
     <section className="card progress-card">
       <div className="row-title"><h2>{draft ? 'Review your file' : 'Processing status'}</h2><State item={item} /></div>
       {draft && <p>Check the header and sample below. {validation ? 'Review suggested types and rules before starting.' : 'Processing checks the field count of every record.'}</p>}

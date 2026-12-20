@@ -18,6 +18,7 @@ export async function request(path: string, method = 'GET', upload?: { file: Fil
       cache: 'no-store',
     })
     if (response.status === 401) throw new ConnectionError('expired')
+    if (response.status === 404) throw new ApiError('This import is unavailable in the current workspace. Return to import history or upload a new copy.')
     if (response.status === 412) throw new ConnectionError('changed')
     if (response.status === 503 && !upload) throw new ConnectionError('storage')
     if ([502, 504].includes(response.status)) throw new ConnectionError('offline')
@@ -67,6 +68,8 @@ export function problemText(error: unknown) {
 }
 
 export type ImportItem = {
+  processor?: string; duplicates?: number; conflicts?: number; revision?: number
+  analysis_status?: string | null; flagged?: number | null; insufficient?: boolean
   id: string; filename: string; created_at: string; byte_count: number; total: number
   status: 'preview' | 'queued' | 'running' | 'interrupted' | 'completed' | 'failed'
   checkpoint: number; processed: number; rejected: number; attempt: number; error: string | null

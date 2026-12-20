@@ -30,9 +30,7 @@ function Navigation({ close, active }: { close: () => void; active: string }) {
       <p className="section-label">Workspace</p>
       {areas.map(([slug, label, icon]) => slug !== 'details' || active === 'details' ?
         <a key={slug} href={slug === 'details' ? location.hash : '#/' + slug} onClick={close} aria-current={active === slug ? 'page' : undefined}><Icon name={icon} />{label}</a> :
-        <button key={slug} type="button" disabled title="Not available yet">
-          <Icon name={icon} />{label}<Icon name="lock" size={14} />
-        </button>)}
+        null)}
     </nav>
     <div className="side-bottom">
       <a href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer">
@@ -214,7 +212,7 @@ export function App() {
           active === 'new' ? <NewImport key={workspace.id} workspaceId={workspace.id} /> :
           active === 'recovery' ? <>
             <div className="heading"><div><h1>Recovery &amp; findings</h1>
-              <p>Inspect interruptions, retries, failed imports and files with invalid records.</p></div></div>
+              <p>Review interruptions, retries, conflicts, invalid records and previous corrections.</p></div></div>
             <History key={'recovery' + workspace.id} workspaceId={workspace.id} revision={revision} recovery />
           </> : active === 'results' ? <>
             <div className="heading"><div><h1>Results &amp; export</h1>
