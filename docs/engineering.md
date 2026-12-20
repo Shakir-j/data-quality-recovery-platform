@@ -17,11 +17,33 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-Milestones 1–8 are complete and approved. Milestones 9–12 are planned. A local 100,000-record run remains a future measurement target beyond the current input cap.
+Milestones 1–10 are complete and approved. Milestones 11–12 are planned. A local 100,000-record run remains a future measurement target beyond the current input cap.
 
 ### Version-control checkpoints
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
+
+## Milestones 9–10 · Advisory analysis and browser integration
+
+[Analysis design](design.md#advisory-analysis) · [Evaluation and attribution](evaluation.md) · [Browser example](../README.md#explore-advisory-analysis)
+
+**Why separate analysis?** A validation error breaks an agreed rule. A statistical flag identifies an unusual accepted row. Grouping both under invalid records would bias the reference population, change exports and obscure the reason for a decision. The dashboard sums mutually exclusive outcomes only across current reconciled revisions. Primary flags are shown separately, and unscored imports have no flag count.
+
+**Model choice.** Contextual IQR led mean validation F1 and became the primary review method. On held-out bike injections its precision was 0.3182, so a long queue can contain many background observations. Isolation Forest caught more mixed weather cases while missing the quiet-hour injections. This illustrates the value of comparing at the same review budget and checking failure modes before choosing a model.
+
+**Failure handling.** An expired worker could otherwise overwrite a new fit. A revision check alone also cannot distinguish retries on the same data. Generation, attempt and lease checks fence stale publications. Tests forced connection failures, expired leases, a late write after correction and a repeated retry. Deterministic exports remained available. Full-revision refits keep one reference population across worker checkpoints.
+
+**Usability fixes.** A disabled details link suggested an unavailable feature. Details now appear in navigation when viewing an import. Missing and out-of-scope imports share the same guidance back to history. Following a conflict reference previously cleared the filter and page. Return navigation restores both. Grouping draft and scored rows would distort rates, so history filters leave the workspace totals unchanged.
+
+**Verification.** 158 backend and 46 frontend tests passed, along with strict TypeScript, frontend production build and dependency checks. The additive 0006_analysis migration reached head without drift. Seven matching pre/post checksums covered 25 imports, 26 chunks, 24 jobs, 16 configurations, 12,740 versions, 51 finding rows and four correction receipts.
+
+The automated browser walkthrough used the synthetic CSV and the order_id key. The first pass had 100 accepted, one duplicate, one conflict and one invalid record. Contextual IQR flagged #10 and #22. Isolation Forest also flagged #71. Compared #103 with #2 and returned to the filtered conflict. Approved #1 as D2000 and confirmed two primary flags over 101 accepted rows on revision 2. The browser emitted the accepted CSV download event. Reload retained the report. Checked desktop and a 390 × 844 viewport, keyboard submission, table focus, mobile navigation and search. The wide table scrolled inside its region. These checks were automated. The browser download event confirmed initiation. The walkthrough did not independently compare downloaded bytes.
+
+**Acceptance.** The project owner reviewed the engineering report, anomaly results, desktop dashboard and mobile interface and approved both milestones for publication. The independent review covered the displayed results and interface. The end-to-end workflow evidence above comes from automation.
+
+**Phase 4 considerations.** Review dashboard hierarchy and typography at narrow widths, improve analytical visualizations and clarify anomaly explanations. Evaluate false positives using reviewed examples of legitimate peaks and shifts in demand. These items remain open.
+
+**Limits.** No calibrated probabilities, causal attribution, general proof of feature suitability or full accessibility certification. Only the top 50 examples per method are retained. One worker shares time between analysis and ingestion. The 4 MiB and 10,000-row limits remain unchanged.
 
 ## Milestones 7–8 · Corrections and JSON ingestion
 

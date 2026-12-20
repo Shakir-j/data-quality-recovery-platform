@@ -1,12 +1,12 @@
 # AI-Powered Data Quality and Recovery Platform
 
-**Project status** — Milestones 1–8 are complete and approved. Milestones 9–12 are planned.
+**Project status** — Milestones 1–10 are complete and approved. Milestones 11–12 are planned.
 
 The React dashboard and FastAPI accept CSV and flat JSON in isolated 24-hour workspaces. PostgreSQL 18 stores the original bytes. A separate worker applies the confirmed rules and resumes from committed progress after an interruption. Inspect findings, compare related records, preview corrections and export results for a specific revision.
 
-A record that passes validation can still be a duplicate or conflict. Historical structural and validation imports keep their original outcomes and export options. Machine learning and public deployment remain planned.
+A record that passes validation can still be a duplicate or conflict. Historical structural and validation imports keep their original outcomes and export options. Advisory analysis compares accepted records using statistical ranges and Isolation Forest. Public deployment remains planned.
 
-[Design and integrity rules](docs/design.md) · [Engineering log and milestones](docs/engineering.md)
+[Design and integrity rules](docs/design.md) · [Engineering log and milestones](docs/engineering.md) · [Anomaly evaluation](docs/evaluation.md)
 
 ## Start and stop on Windows
 
@@ -32,9 +32,17 @@ The named volume is retained. Ctrl+C in the foreground runner stops the web serv
 
 ### Upgrading an existing workspace
 
-Stop the old launcher before upgrading. Keep the named database volume and its matching private `db.env`. The current launcher publishes PostgreSQL only on `127.0.0.1:45432` and runs [migration 0005_revisions](backend/migrations/versions/0005_revisions.py) before starting the API and worker. Compose may recreate the database container to apply the port change. Existing imports start at revision 1. Downgrade is blocked once JSON imports or approved corrections exist.
+Stop the old launcher before upgrading. Keep the named database volume and its matching private `db.env`. The current launcher publishes PostgreSQL only on `127.0.0.1:45432` and runs migrations through [0006_analysis](backend/migrations/versions/0006_analysis.py) before starting the API and worker. Compose may recreate the database container to apply the port change. The additive analysis table preserves existing revisions. Its downgrade is blocked if any analysis rows exist.
 
 On a fresh machine, follow the [setup steps](#reproduce-in-a-fresh-location). The launcher generates its own database password for a new volume. No credentials or private files from another installation are required.
+
+## Explore advisory analysis
+
+1. Open **New import**, choose CSV or JSON and **Load synthetic example** for the selected format. Upload and preview 103 orders. Keep the suggested types. Under **Choose business key columns** select only `order_id`. Save, review and confirm. Expect 100 accepted, one duplicate, one conflict and one invalid record.
+2. Open **Anomaly analysis** and choose **Run analysis**. Contextual IQR flags #10 (amount 4800.00) and #22 (weight 96.50). Expand a record to inspect its comparison range. Switch to Isolation Forest to see an additional #71 in the original revision. Flags are advisory. They do not change validation, matching, corrections or downloads.
+3. Inspect record 1 under **Records & corrections**. Replace the blank order_id with `D2000`, preview and approve. The new revision has 101 accepted and no invalid records. Run analysis again to use this population. **Accepted CSV** contains the current accepted rows. **Reconciliation JSON** includes all outcomes and references.
+
+Analysis needs a completed reconciliation import, 40 accepted records and a sufficiently varied numeric measure. Only the current revision contributes to dashboard totals. The dashboard counts flags from each scored import's primary method once. The same row can appear in several method views. Each view shows up to 50 highest-scoring flags. Review [feature selection and recovery](docs/design.md#advisory-analysis) and [measured results and UCI attribution](docs/evaluation.md).
 
 ## Try a CSV import
 
@@ -158,6 +166,8 @@ The browser supplies the displayed `workspace_id` on history, upload and session
 | POST `/{id}/corrections/preview` | Send `{"revision":1,"ordinal":5,"changes":[{"column":1,"value":"C"}]}` for the seven-row example. Review the returned fields, issues, outcome and reference. |
 | POST `/{id}/corrections/approve` | After approval, send the same proposal with its returned `preview_digest` and a fresh UUID `Idempotency-Key` header. Retry an uncertain submission unchanged with that key. Reload and preview again after a stale revision error. |
 | GET `/{id}/corrections` | Approved edits newest first, including timestamps, before and after fields and outcomes. |
+| POST `/{id}/analysis?revision=N` | Queue advisory analysis once for the current completed revision. Repeated submissions return the existing state. Only a failed run can restart, with `&retry_generation=G` matching its generation. |
+| GET `/{id}/analysis?revision=N` | Poll the requested revision for status and generation. Completed runs include a report or an insufficient-data explanation. Corrections cancel unfinished older runs. |
 
 Pin the same `revision=N` on summary, results, record detail, findings, history of corrections and exports for consistent reads across requests. Omission selects the latest revision at request time. Exports return `X-Import-Revision`. Use revision 1 for the original results.
 
@@ -272,4 +282,4 @@ npm.cmd ci --prefix $web --ignore-scripts --engine-strict --strict-peer-deps --n
 if ($LASTEXITCODE) { throw 'Frontend setup failed' }
 ```
 
-Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0005_revisions`, synchronize frontend sources and start the services. Follow [the JSON and correction demo](#try-json-and-corrections) to check the complete workflow.
+Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0006_analysis`, synchronize frontend sources and start the services. Follow [the JSON and correction demo](#try-json-and-corrections) to check the complete workflow.
