@@ -1,8 +1,8 @@
 # Approved product and engineering decisions
 
-Milestones 1–6 are approved. The local application provides session-isolated CSV drafts, durable processing jobs, checkpoint recovery, schema review, validation, quarantine, reconciliation and export. See [the engineering log](engineering.md) for evidence. Milestones 7–12 remain planned.
+Milestones 1–8 are complete and approved. The local application provides session-isolated CSV and JSON drafts, durable processing jobs, checkpoint recovery, schema review, validation, quarantine, reconciliation, human-approved corrections and export. See [the engineering log](engineering.md) for evidence. Milestones 9–12 remain planned.
 
-## Planned scope
+## Product scope
 
 An analyst or application submits structured data, investigates problems, recovers interrupted work, approves corrections and exports reconciled results. The [MedPlat ingestion challenge](https://github.com/CodeForGoodTech/C4GT/issues/544) inspired this independent prototype. Its multi-source streaming and multiple destination acceptance criteria are outside our initial scope.
 
@@ -10,16 +10,20 @@ Support generic bounded CSV and individual or grouped flat JSON submissions. Use
 
 Defer upload resumption, fuzzy matching, continuous streaming, full rollback, advanced reporting and connector infrastructure. Schema drift, richer profiles, historical comparisons, bulk previews and one public feed are optional.
 
-## Planned design
+## System design
 
 - One Python codebase shared by FastAPI/Uvicorn and a separately running worker. Start with one active worker. PostgreSQL 18 stores bounded original bytes, jobs and business state. Compose provides local isolation. Avoid dependence on continuous cloud execution or temporary local cloud files.
 - React, TypeScript, Vite, Tailwind and Recharts support history, new import, details, recovery and results. Use server pagination, revision-bound exports and bounded polling. Enforce ownership on the server for every access. Isolate temporary visitors and scope API credentials to each workspace.
 - Pydantic validates requests. Detect duplicate JSON keys before ordinary mapping conversion. Preserve original bytes, exact decimal representations and identifiers. Use the Python CSV parser for quoted logical records and Polars for bounded column processing. Reject ambiguity that destroys record boundaries.
-- Current relations include workspaces, imports, input_chunks, idempotency_keys, import_configs, jobs, record_versions and findings. SQLAlchemy uses Psycopg 3 and incremental Alembic migrations. The job holds its current attempt and lease timestamp. Separate attempt history is deferred until an audit requirement justifies it. Corrections and analysis remain planned.
+- Current relations include workspaces, imports, input_chunks, idempotency_keys, import_configs, jobs, record_versions, findings and corrections. SQLAlchemy uses Psycopg 3 and incremental Alembic migrations. The job holds its current attempt and lease timestamp. Separate attempt history is deferred until an audit requirement justifies it. Analysis remains planned.
 
-## Current CSV implementation
+## Shared ingestion
 
-An upload is a durable draft. The draft, immutable bytes and upload receipt share a transaction. Confirmation creates the single job. Its existence defines submission, so there is no independent submitted flag that can disagree with the queue. A preview has no job. One worker normally claims one import at a time. PostgreSQL keeps the current attempt, progress and counts on the job. The API derives interruption from an expired lease. Each committed group stores original field strings and one outcome per ordinal. Correction revisions remain future work.
+An upload is a durable draft. The draft, immutable bytes and upload receipt share a transaction. Confirmation creates the single job. Its existence defines submission, so there is no independent submitted flag that can disagree with the queue. A preview has no job. One worker normally claims one import at a time. PostgreSQL keeps the current attempt, progress and counts on the job. The API derives interruption from an expired lease. Each committed group stores original field strings and one outcome per ordinal. This establishes revision 1.
+
+**Source adapters.** The [JSON reader](../backend/app/json_input.py) bounds each object before decoding, checks name pairs before dictionary conversion and captures numeric tokens as text. The first object's property order supplies the header. Missing keys, nulls and empty strings project to empty cells while parallel type labels retain the distinction. The CSV reader keeps wrong-width rows for quarantine. Ambiguous JSON shapes fail the whole upload. See the [input limits](../README.md#input-contract-and-limits).
+
+**Shared processing.** Both readers yield a header followed by ordered fields for the same sampler, validator, matcher, worker, correction service and exporters. The parser version participates in configuration verification so a JSON job replays with the correct adapter. Existing CSV digests retain their meaning. Workspace cookies authorize both clients. Upload receipts bind a workspace and UUID to the original byte fingerprint and filename.
 
 ## Recovery contract
 
@@ -31,7 +35,7 @@ An upload is a durable draft. The draft, immutable bytes and upload receipt shar
 
 **Retries.** Connection loss, timeouts, serialization failures, deadlocks and selected temporary PostgreSQL errors can interrupt a job. Use the existing interrupted status, attempt and timestamp for 2, 4, 8 and 16 second minimum delays. The fifth unsuccessful attempt is terminal. Incompatible input or configuration, inconsistent progress and non-retryable errors fail closed. If storage is unavailable, the service backs off from one to 30 seconds between failed polls. It can reclaim an abandoned attempt when the lease expires. Process restarts and job attempts have separate budgets.
 
-**Uncertain commits.** After an ambiguous write failure, read the durable job in a fresh transaction. An exact match on identity, attempt, digest, end checkpoint and expected state confirms publication, including final completion. Otherwise an error update can touch only the previous checkpoint under live ownership. If verification and error recording are unavailable, allow lease expiry. On reclaim check committed outcome counts and ordinal continuity, finding totals, source, parser and frozen configuration. Replay logical CSV records through the checkpoint and reconstruct prior accepted candidates from PostgreSQL. These checks detect inconsistent progress. They do not audit every stored field against administrative tampering.
+**Uncertain commits.** After an ambiguous write failure, read the durable job in a fresh transaction. An exact match on identity, attempt, digest, end checkpoint and expected state confirms publication, including final completion. Otherwise an error update can touch only the previous checkpoint under live ownership. If verification and error recording are unavailable, allow lease expiry. On reclaim check committed outcome counts and ordinal continuity, finding totals, source, parser and frozen configuration. Replay logical CSV records or JSON objects through the checkpoint and reconstruct prior accepted candidates from PostgreSQL. These checks detect inconsistent progress. They do not audit every stored field against administrative tampering.
 
 **Guarantee.** Execution is at least once for retried work. Within a completed import each ordinal has exactly one persisted initial version and its counters advance once. This relies on transactional storage, constraints and guarded updates. It does not guarantee successful completion during indefinite outages or delivery to an external destination.
 
@@ -41,7 +45,7 @@ An upload is a durable draft. The draft, immutable bytes and upload receipt shar
 
 | Setting | Meaning |
 |---|---|
-| Missing | Optionally trim outer whitespace for checks. Empty text or one of up to eight exact, case-sensitive markers counts as missing. Only required missing values fail. Optional missing values skip other checks. |
+| Missing | Optionally trim outer whitespace for checks. Empty text or one of up to eight exact, case-sensitive markers counts as missing. Required fields and key components fail when missing. Optional missing values skip other checks. |
 | String | Length in Unicode code points up to 4,096. Optional ASCII digits or ASCII alphanumeric format. Up to 32 allowed values. Matching is exact or uses Unicode case folding. Markers and list entries are nonempty, at most 128 characters each. |
 | Integer, decimal | Optional sign, ASCII digits, optional decimal fraction for decimals only. Up to 38 digits in the original number. No grouping, exponent, rounding or binary floats. Decimal precision limits significant digits including trailing fractional zeros. Scale limits written fractional places. These are maxima, so precision 6 and scale 2 allow 123456 or 1234.56. |
 | Boolean | Pick true/false, yes/no or 1/0. Letter case is ignored. Inference suggests only the first pair. |
@@ -59,7 +63,7 @@ The server rejects unsupported combinations, reversed or empty bounds, duplicate
 
 **Metrics.** Total equals valid plus invalid. Pass percentage is 100 × valid / total rounded to two decimal places. Any finding quarantines that record logically. Missing includes optional values in correctly sized rows. Invalid by column counts a record once for each affected column including comparison participants. Width errors have no column assignment. Findings count every occurrence by rule, so neither column counts nor rule counts are additive record counts.
 
-**Storage and bounds.** Alembic `0003_validation` adds the configuration, nullable job digest and profile, version outcomes and the findings relation. Foreign keys bind each array to its import, workspace and record version. The outcome index supports ordered filters. A PostgreSQL GIN index supports issue membership. One key such as `c2.MINIMUM` or `x1.SUM` points into the summary dictionary by zero-based column or comparison index. Joined pages avoid a query per record. The dictionary is reconstructed from the frozen schema. The [API and example](../README.md#csv-api) explain how to resolve the keys.
+**Storage and bounds.** Alembic `0003_validation` adds the configuration, nullable job digest and profile, version outcomes and the findings relation. Foreign keys bind each array to its import, workspace and record version. The outcome index supports ordered filters. A PostgreSQL GIN index supports issue membership. One key such as `c2.MINIMUM` or `x1.SUM` points into the summary dictionary by zero-based column or comparison index. Joined pages avoid a query per record. The dictionary is reconstructed from the frozen schema. The [API and example](../README.md#import-api) explain how to resolve the keys.
 
 One field can fail at most three checks together, such as range, precision and scale. A conservative ceiling is 64 × 3 + 8 = 200 IDs per row, 50,000 per group and two million per 10,000-row file. The database rejects oversized arrays. No failures are dropped. A findings page holds at most 50 rows. Downloads read batches and buffer one complete response for count verification, so large concurrent downloads can multiply memory use. The findings report retains raw invalid values, CSV applies spreadsheet protection and a short invalid row stays short. Storage growth and expired data need retention controls before public use.
 
@@ -80,9 +84,9 @@ Required fields enforce presence. Only selected key columns determine business i
 | Equal business key but different typed row | conflict | First accepted, KEY_CONFLICT |
 | Otherwise | accepted | None, insert into map |
 
-A second copy of a conflict still differs from its accepted reference. It remains a conflict. Full-record matching cannot produce conflicts. For inspection, recompute differing column indices from the frozen schema and original cells. The four CSV exports retain source order and spreadsheet protection. Reconciliation JSON contains original values, outcomes, version numbers, reasons and direct links. The findings report remains independent.
+A second copy of a conflict still differs from its accepted reference. It remains a conflict. Full-record matching cannot produce conflicts. For inspection, recompute differing column indices from the frozen schema and effective cells. The four CSV exports retain source order and spreadsheet protection. Reconciliation JSON contains effective values, outcomes, version numbers, reasons and direct links. The findings report remains independent.
 
-**Durability.** Migration `0004_reconciliation` adds a partial B-tree on (import_id, match_hash) for accepted rows, a 32-byte fingerprint on each validation pass for new imports, link columns and two job counters. A composite foreign key targets (import_id, ordinal, valid_from, outcome). Checks require an earlier ordinal, the same revision and an accepted target for duplicates and conflicts, with absent links otherwise. Existing import/workspace constraints enforce tenant consistency. This prevents chains, cycles and ineligible targets. The worker determines semantic equality. Correction revisions need a separate design review before these constraints change.
+**Durability.** Migration `0004_reconciliation` adds a partial B-tree on (import_id, match_hash) for accepted rows, a 32-byte fingerprint on each validation pass for new imports, link columns and two job counters. A composite foreign key targets (import_id, ordinal, valid_from, outcome). Within the same revision, checks require duplicates and conflicts to reference an earlier accepted ordinal. Other outcomes have no link. Existing import/workspace constraints enforce tenant consistency. This prevents chains, cycles and ineligible targets. The worker determines semantic equality. Migration `0005_revisions` extends the ordering across revisions as described below.
 
 **Accounting and replay.** Under the existing workspace, lease, attempt and checkpoint checks, one transaction publishes rows, hashes, references, findings, profile, counters and progress. A failed group leaves the prior checkpoint intact. A retry rebuilds its map from durable accepted rows after checking source and settings. A process-local set alone would lose cross-group state after restart and cannot supply original versions for comparison.
 
@@ -91,6 +95,18 @@ A second copy of a conflict still differs from its accepted reference. It remain
 - Rejected = invalid. Count all distinct rule failures separately. Pass and each outcome percentage use total records as denominator, rounded independently to two decimals.
 
 **Cost.** For N rows, group size B, row width W in bytes and C returned candidates across all groups, expected application work is O((N + C) × W) with average constant-time dictionary probes after hashing. The matcher uses O(B × W) memory plus the existing bounded input. Exports separately buffer a response. PostgreSQL may use logarithmic B-tree probes per distinct fingerprint plus row retrieval and sorting, or choose a scan. Extreme collisions can return all earlier accepted rows per group, O(N²/B) candidate rows. Streaming bounds retained memory and exact comparison prevents false matches. See [measured behavior](engineering.md#milestone-5--reconciliation).
+
+## Corrections and selective reprocessing
+
+**Eligibility.** Only completed `reconciliation-v1` imports allow edits. A full-width invalid row or conflict can change one or more fields. A short or long row has ambiguous field positions. Accepted rows and duplicates are protected. Older processing modes remain readable. Reimport to change frozen rules or repair structure.
+
+**Sparse history.** An import and ordinal identify one logical record. Its effective version at revision R has the greatest `valid_from` ≤ R. A version ends implicitly at the next start, so intervals cannot overlap. Original bytes, prior findings and earlier versions remain intact. Each approval appends one version and a timestamped receipt pointing to both versions. The job stores current counts and profile. A receipt preserves the previous statistics. Reads pin the revision before selecting fields, findings, accepted references and summaries, including across export batches.
+
+**Why one row suffices.** Accepted references are ordered by admission revision, then ordinal. An earlier invalid row that becomes eligible later cannot displace a protected acceptance. In the [demo](../README.md#try-json-and-corrections), corrected #1 matches #2 in revision 3. Both #1 and #7 point directly to #2 from revision 1. No row can depend on a conflict or an invalid row. A newly accepted key previously had no accepted reference and hence no dependants. Allowing accepted-row edits would require a wider group rebuild.
+
+The [correction service](../backend/app/corrections.py) validates the entire old and proposed row, including comparisons. It verifies the old reference for conflicts and probes the new key for validation passes. The accepted-row index narrows the search and exact canonical values settle equality. It subtracts the old contribution and adds the new one to rule, column and outcome totals. A still-invalid proposal shows its new findings and can be approved.
+
+**Approval and recovery.** A preview is transient. Discard writes nothing. Approval locks the live workspace, checks the UUID receipt first, recomputes the proposal and verifies its digest against the reviewed preview. The transaction appends the receipt, version and findings and advances the completed job only at the expected revision and configuration. Deferred database checks require the version and publication to exist together. Failure rolls back the entire edit. Retrying an identical approval returns its recorded result even after later approvals. A reused key with a different request or a stale proposal returns 409. One synchronous edit at a time and 100 approvals per import bound history size. Worker checkpoints remain dedicated to initial ingestion.
 
 ## Correctness rules for the full design
 

@@ -17,11 +17,31 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-Milestones 1–6 are approved. Milestones 7–12 are pending. A local 100,000-record run remains a future measurement target beyond the current input cap.
+Milestones 1–8 are complete and approved. Milestones 9–12 are planned. A local 100,000-record run remains a future measurement target beyond the current input cap.
 
 ### Version-control checkpoints
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
+
+## Milestones 7–8 · Corrections and JSON ingestion
+
+See the [revision model](design.md#corrections-and-selective-reprocessing), [paired examples](../README.md#try-json-and-corrections) and [API workflow](../README.md#programmatic-json-example).
+
+**Selective reprocessing.** The [PostgreSQL comparison](../backend/tests/test_corrections.py) edited three of 1,000 rows. #253 became a duplicate of #1, #252 changed keys and became accepted, and #254 changed from invalid to a conflict with #250. Only three distinct rows underwent validation. Each preview and approval evaluated both old and new values, giving 12 one-row evaluations. Accepted references were checked. Zero dependent rows required reclassification. Storage grew from 1,000 to 1,003 versions.
+
+Three preview and approval pairs took 0.1412 s through the test client with database writes. A full in-memory pass took 0.0086 s using the same validator and canonicalization with a separate ordered map, without HTTP or database writes. All 1,000 outcomes and reference pairs matched, as did the profile and invalid count. This measures work avoided and correctness. The different timing boundaries preclude a speedup claim.
+
+**Failure checks.** Two independent transactions racing with the same approval key got one receipt. Different proposals against the same revision produced one success and one stale response. Forcing the final job update to fail rolled back the approval, version and findings together. Retrying succeeded. Lost acknowledgements replay the original receipt. Revalidating the whole edited row catches cross-column effects while protected accepted rows keep earlier links stable.
+
+**JSON evidence.** [Adapter tests](../backend/tests/test_json_input.py) covered numeric spelling, duplicate names, omitted properties, nulls, limits, isolation and retry. A 255-row batch resumed after 250 committed rows with a cross-group decimal match. Equivalent CSV and JSON produced matching initial counts and reconciliation rows at both revisions, apart from source types. After the same edit, summaries matched and all four CSV exports were byte-identical. Type labels preserve JSON provenance. A live client retried one upload and one approval and retrieved revision 1 invalid and revision 2 accepted with ID `001` intact.
+
+**Verification.** The integrated suite passed 152 backend and 41 frontend tests, strict TypeScript, production build and dependency checks. The automated browser walkthrough discarded a preview and approved three changes. After reload revision 4 showed five accepted, two duplicates, zero conflicts and zero invalid records or findings. The original null remained visible. Milestones 7 and 8 were approved after review of the engineering report and automated evidence. No separate manual browser run was reported for this phase.
+
+**Preservation.** Rehearsed `0004_reconciliation` → `0005_revisions` in isolation. Six before/after checksums matched across 23 imports, 24 chunks, 22 completed jobs, 12,728 versions including references, 48 finding rows and 14 configurations. After restart, source hashes, every original field, configuration digests and accepted targets checked out. Both live examples retained their approvals. Alembic reported no drift.
+
+**Integration fixes.** Strict typing exposed missing edit and refresh properties in the results view. Passing them through restored the revision refresh path. After restart Windows reserved TCP ports 55363–55462. Docker could no longer bind 55432 even with no listener. Changed the project loopback port to 45432 in Compose, the launcher and isolation guards. Reused the same image and named volume. All 41 focused session, correction and JSON cases passed on the new binding, excluding the prior timing experiment. Check both listeners and Windows exclusions before diagnosing a database failure.
+
+**Limits.** One approved row per request, at most 100 per import. Discarded proposals are transient. Flat JSON only, with the first object declaring all columns. The existing 4 MiB, 10,000-row limits, session lifetime and buffered exports still apply. No automatic correction, retention cleanup or production load claim.
 
 ## Milestone 6 · Recovery
 
@@ -259,7 +279,7 @@ The [Windows runbook](../README.md) covers startup, shutdown, checks and restart
 
 | Check | Observation |
 |---|---|
-| PostgreSQL | Official postgres:18 ran 18.7. Compose published only 127.0.0.1:55432. Named volume mounted at /var/lib/postgresql with data in 18/docker. Repeated upgrade succeeded and Alembic found no drift. |
+| PostgreSQL | Official postgres:18 ran 18.7. The original loopback binding was superseded by 127.0.0.1:45432 in Phase 2. Named volume mounted at /var/lib/postgresql with data in 18/docker. Repeated upgrade succeeded and Alembic found no drift. |
 | Pytest | 8 passed including both foundation tests. Each integration test creates a random schema in an outer transaction. Application commits use savepoints. Rollback removed the entire test schema. Verified zero residual test schemas. Cases cover health before and after migration, real connectivity, ownership, digests, expiry, revocation, cookies, origin and custom header. |
 | Frontend | 7 Vitest tests passed including Recharts. Controlled transport responses exercised loading, refresh, failures, retry, cookie rejection and session controls. Strict TypeScript and production build passed. The real browser and live restart check separately exercised the actual proxy. |
 | Live restart | Two runs passed. With db stopped, live returned 200 and readiness and authenticated session reads returned 503. Once restarted, the same cookie returned identical workspace data. Revocation returned 204 and replay returned 401. The full stop command also released all three listening ports. |

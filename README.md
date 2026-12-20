@@ -1,10 +1,10 @@
 # AI-Powered Data Quality and Recovery Platform
 
-**Project status** — Milestones 1–6 are approved. Milestones 7–12 are pending.
+**Project status** — Milestones 1–8 are complete and approved. Milestones 9–12 are planned.
 
-The local React dashboard accepts CSV files in isolated 24-hour workspaces. FastAPI stores the source in PostgreSQL 18. A separate worker checks structure and user-confirmed validation rules, then resumes from committed progress after an interruption. Review rule failures, compare duplicates and conflicts with the first accepted record and download datasets and reports.
+The React dashboard and FastAPI accept CSV and flat JSON in isolated 24-hour workspaces. PostgreSQL 18 stores the original bytes. A separate worker applies the confirmed rules and resumes from committed progress after an interruption. Inspect findings, compare related records, preview corrections and export results for a specific revision.
 
-A record that passes validation can still be a duplicate or conflict. Historical structural and validation imports keep their original outcomes and export options. Corrections, JSON intake, machine learning and public deployment remain planned.
+A record that passes validation can still be a duplicate or conflict. Historical structural and validation imports keep their original outcomes and export options. Machine learning and public deployment remain planned.
 
 [Design and integrity rules](docs/design.md) · [Engineering log and milestones](docs/engineering.md)
 
@@ -30,6 +30,12 @@ python dev.py stop
 
 The named volume is retained. Ctrl+C in the foreground runner stops the web servers and worker, leaving the database running. After a reboot, start Docker Desktop and run the start command again. After sleep, try Refresh first. If the servers are still running but unresponsive, run stop followed by start. Never remove the volume to fix a connection issue. If a port is occupied by another application, leave it alone.
 
+### Upgrading an existing workspace
+
+Stop the old launcher before upgrading. Keep the named database volume and its matching private `db.env`. The current launcher publishes PostgreSQL only on `127.0.0.1:45432` and runs [migration 0005_revisions](backend/migrations/versions/0005_revisions.py) before starting the API and worker. Compose may recreate the database container to apply the port change. Existing imports start at revision 1. Downgrade is blocked once JSON imports or approved corrections exist.
+
+On a fresh machine, follow the [setup steps](#reproduce-in-a-fresh-location). The launcher generates its own database password for a new volume. No credentials or private files from another installation are required.
+
 ## Try a CSV import
 
 1. Open the dashboard. Select **New import** and drop or choose [orders-100.csv](data/samples/orders-100.csv). The synthetic data includes quoted commas, quotes, blank values, padded IDs and a multiline note.
@@ -50,6 +56,20 @@ A **required field** must contain a value. A **business key** determines which r
 6. Upload a fresh copy with the same validation rules and leave full-record matching selected. Expect 7 accepted (58.33%), 3 duplicates, 0 conflicts and 2 invalid. Rows 4 and 9 now qualify for acceptance. The prior import does not participate.
 
 [Focused test fixtures](backend/tests/test_reconciliation.py) cover composite boundaries, missing components, multiple issues, forced hash collisions and matches across processing groups.
+
+## Try JSON and corrections
+
+1. Select **New import → JSON**. Upload [corrections-demo.json](data/samples/corrections-demo.json) or paste its contents. The [CSV equivalent](data/samples/corrections-demo.csv) uses a blank customer for JSON null. Set all fields required, `order_id` and `customer` to String, `amount` to Decimal with exclusive minimum 0, and only `order_id` as the key. Save, review and confirm.
+2. Inspect row 5, choose **Correct record**, select customer, enter `C` and preview. **Discard** leaves revision 1 intact. Repeat and approve. Preview and approve each remaining edit in the table.
+
+| Revision | Action | Accepted | Duplicates | Conflicts | Invalid | Findings |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | Import | 3 | 1 | 1 | 2 | 2 |
+| 2 | #5 customer → `C` | 4 | 1 | 1 | 1 | 1 |
+| 3 | #1 amount → `10.0` matches #2 | 4 | 2 | 1 | 0 | 0 |
+| 4 | #4 order_id → `0005` | 5 | 2 | 0 | 0 | 0 |
+
+Reload and check **Correction history** and **Uploaded values** on #5. Its original customer is still null. Both duplicates point to #2. Only invalid or conflicting rows with a reliable field mapping can change. An approval can leave a row invalid. Accepted rows and duplicates stay protected. Each import allows 100 single-record approvals.
 
 ## Reproduce the validation demo
 
@@ -90,7 +110,7 @@ Repeat with [validation-clean.csv](data/samples/validation-clean.csv) and the sa
 
 ## Recovery and retry safety
 
-Open **Recovery & findings** for interrupted, retried or failed jobs and imports with invalid records. Open **Dashboard** for all imports. Progress counts committed records. Recovery is automatic. Do not submit a second copy to retry an interrupted job.
+Open **Recovery & findings** for interrupted, retried or failed jobs, invalid records, conflicts and revised imports. Open **Dashboard** for all imports. Progress counts committed records. Recovery is automatic. Do not submit a second copy to retry an interrupted job.
 
 - Each job has up to five attempts. A temporary failure can schedule a retry after 2, 4, 8 or 16 seconds. A lost worker becomes replaceable after 15 seconds without renewal. Delays depend on worker and database availability.
 - **Recovering** means a later attempt is running. **Recovered** means it completed. **Failed** is terminal. Review the reason and start a new import after fixing the problem. Only complete imports expose results and exports.
@@ -112,7 +132,10 @@ With the project database running, open another PowerShell in the repository roo
 - Each upload saves a draft. A fresh selection creates a new submission. Retrying the same selection reuses its key. If a response is lost, check history before selecting the file again. Confirming a draft twice cannot enqueue a second job.
 - On recovery the worker verifies source bytes, settings, frozen rules and the saved prefix before continuing in 250-record groups. The launcher can restart a crashed worker process up to three times. This budget is separate from job attempts.
 
-## CSV API
+- JSON accepts one flat UTF-8 object or a nonempty array of flat objects. The first object defines exact names and order. Later objects can omit or reorder fields. Unknown names, duplicate names after trimming and case folding, nested values and non-finite numbers fail intake. Use plain numbers up to 38 digits without exponents. Quote identifiers such as `"001"`. The same file, field and row limits apply, with 32,768 characters per raw object.
+- Omitted, null and empty string values count as missing. Record detail and JSON reports distinguish their source types. CSV represents all three as blank. Boolean values become `true` or `false`. Numbers keep their spelling. Approved text replacements use the type marker `replacement` on JSON rows.
+
+## Import API
 
 The [interactive schema](http://127.0.0.1:8000/docs) includes existing session and health routes. All import routes require a live workspace cookie. Mutations also require the configured origin and `X-DQP-Request: 1`.
 
@@ -121,6 +144,7 @@ The browser supplies the displayed `workspace_id` on history, upload and session
 | Under `/api/v1/imports` | Purpose |
 |---|---|
 | POST collection with `?filename=orders.csv` | Raw `text/csv` body and UUID `Idempotency-Key`. Returns the saved preview. After file name, type and size checks, a saved key with different bytes or filename returns 409 before CSV parsing. |
+| POST `/json?filename=orders.json` | Raw `application/json` object or array, same retry rules as CSV. Defaults to `records.json`. |
 | GET collection | History in descending creation order. Add `completed_only=true` for results or `recovery_only=true` for recovery and findings. Use `limit` and `offset` for pages of up to 50 items. |
 | GET `/{id}` | File metadata, preview, SHA-256, job status, attempt and committed counts. |
 | GET `/{id}/schema` | Draft sample, suggestions and reasons, saved config, digest and frozen flag. Frozen responses omit suggestions. |
@@ -128,15 +152,60 @@ The browser supplies the displayed `workspace_id` on history, upload and session
 | POST `/{id}/start?config_digest=…` | Freeze the reviewed digest. A repeat returns the same job (202). Historical drafts omit the digest. |
 | GET `/{id}/summary` | Validation and reconciliation counts and percentages, per-column arrays and rule dictionary. |
 | GET `/{id}/results` | Completed rows. Filter `outcome` by `accepted`, `duplicate`, `conflict` or `invalid`. Historical validation uses `valid` or `invalid`. Older clients retain `rejected_only=true`. |
-| GET `/{id}/results/{ordinal}` | One-based record, original fields, outcome and issues. Matches include `original`, `related_ordinal`, `related_valid_from`, `reason` and zero-based `differences`. |
+| GET `/{id}/results/{ordinal}` | One-based record, effective fields, outcome and issues. Corrected rows include `uploaded`. Matches include the accepted reference (`original`), `related_ordinal`, `related_valid_from`, `reason` and zero-based `differences`. |
 | GET `/{id}/findings` | Invalid records with issue IDs. Filter by one observed ID using e.g. `rule=c4.INVALID_DATE`. The filtered response shows just that issue. |
 | GET `/{id}/export` | Use `kind` of `accepted` (default), `duplicate`, `conflict`, `invalid`, `findings` or `reconciliation`. Earlier validation supports `valid` (default), `invalid` and `findings`. Omit kind for historical structural CSV. |
+| POST `/{id}/corrections/preview` | Send `{"revision":1,"ordinal":5,"changes":[{"column":1,"value":"C"}]}` for the seven-row example. Review the returned fields, issues, outcome and reference. |
+| POST `/{id}/corrections/approve` | After approval, send the same proposal with its returned `preview_digest` and a fresh UUID `Idempotency-Key` header. Retry an uncertain submission unchanged with that key. Reload and preview again after a stale revision error. |
+| GET `/{id}/corrections` | Approved edits newest first, including timestamps, before and after fields and outcomes. |
+
+Pin the same `revision=N` on summary, results, record detail, findings, history of corrections and exports for consistent reads across requests. Omission selects the latest revision at request time. Exports return `X-Import-Revision`. Use revision 1 for the original results.
 
 For new drafts `config.business_key` contains zero-based column indices. Omit it or send `[]` for full-row matching, `[0]` for the first column or `[0,1]` for a composite. The summary counts `valid` as all validation passes, including duplicates and conflicts. See [reconciliation](docs/design.md#reconciliation) for the accounting rules.
 
 A first save for a one-column file could send `{"config_digest":null,"config":{"columns":[{"name":"quantity","kind":"integer","minimum":"1"}],"comparisons":[]}}`. Use header order and zero-based column indices in comparisons, e.g. `{"op":"ge","columns":[5,4]}` for the validation sample. See [rule semantics and limits](docs/design.md#validation-contract).
 
 Results and findings accept `limit` (1–50) and `offset` (from zero). A findings page counts affected records. Missing sessions return 401, blocked origins 403, inaccessible imports 404, timeouts 408, stale or frozen changes and premature results 409, oversized requests 413 and invalid schemas or filters 422. Reload before editing a stale draft. Never retry a configuration overwrite blindly.
+
+### Programmatic JSON example
+
+Run this Python example against the local launcher. It keeps the session cookie in memory. Review the saved configuration before starting a real import. For a retry, reuse the original filename, bytes and submission key.
+
+```python
+import http.cookiejar, json, time, urllib.request, uuid
+
+origin = "http://127.0.0.1:5173"
+client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+def call(path, method="GET", body=None, key=None):
+    headers = {"Origin": origin, "X-DQP-Request": "1", "Content-Type": "application/json"}
+    if key:
+        headers["Idempotency-Key"] = key
+    data = json.dumps(body).encode() if isinstance(body, dict) else body
+    req = urllib.request.Request(origin + "/api/v1/" + path, data, headers, method=method)
+    with client.open(req, timeout=10) as reply:
+        return json.load(reply)
+
+call("session", "POST")
+key = str(uuid.uuid4())
+raw = b'{"id":"001","amount":-10.00,"paid":true}'
+path = "imports/" + call("imports/json?filename=single-demo.json", "POST", raw, key)["id"]
+config = {"columns": [{"name":"id","kind":"string"},
+                      {"name":"amount","kind":"decimal","minimum":"0"},
+                      {"name":"paid","kind":"boolean","format":"true/false"}], "business_key":[0]}
+saved = call(path + "/schema", "PUT", {"config_digest": None, "config": config})
+call(path + "/start?config_digest=" + saved["config_digest"], "POST")
+for _ in range(40):
+    status = call(path)["status"]
+    if status == "completed":
+        print(call(path + "/export?kind=reconciliation&revision=1")["summary"]["invalid"])  # 1
+        break
+    if status == "failed":
+        raise RuntimeError("Inspect the job error")
+    time.sleep(0.5)
+else:
+    raise TimeoutError("Resume polling the saved import")
+```
 
 ## Automated checks
 
@@ -175,7 +244,7 @@ The check exits a dedicated child after its first committed group. It waits for 
 ## Local isolation
 
 - Edit this repository only. The launcher keeps dependencies, generated builds, the frontend copy and private `db.env` in a project directory under `%LOCALAPPDATA%`. Run `python -B -c "import dev; print(dev.DEPS)"` to locate it. Cloud sync can include ignored files. Keep secrets outside this repository and never paste expanded Compose configuration into logs.
-- The first start creates a random local password. Keep that file with the existing volume. Restore the original private file if it is missing. The local database uses the development bootstrap role on `127.0.0.1:55432`. The `dataqualityplatform_database` volume mounts at [the PostgreSQL 18 parent directory](https://hub.docker.com/_/postgres).
+- The first start creates a random local password. Keep that file with the existing volume. Restore the original private file if it is missing. The local database uses the development bootstrap role on `127.0.0.1:45432`. The `dataqualityplatform_database` volume mounts at [the PostgreSQL 18 parent directory](https://hub.docker.com/_/postgres).
 - The runner checks frontend inputs once per second and copies additions and edits to the mirror. Tests and builds also compare all inputs with [check-source.mjs](frontend/check-source.mjs). A rename, deletion, unexpected input or changed lock stops the workflow for review. Check the reported paths before refreshing a private copy. No automatic deletion. Restart for Python changes.
 - Use only local Git identity settings. Keep this development configuration private and local.
 
@@ -203,4 +272,4 @@ npm.cmd ci --prefix $web --ignore-scripts --engine-strict --strict-peer-deps --n
 if ($LASTEXITCODE) { throw 'Frontend setup failed' }
 ```
 
-Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0004_reconciliation`, synchronize frontend sources and start the services. Follow [the validation demo](#reproduce-the-validation-demo) to check the complete workflow.
+Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0005_revisions`, synchronize frontend sources and start the services. Follow [the JSON and correction demo](#try-json-and-corrections) to check the complete workflow.
