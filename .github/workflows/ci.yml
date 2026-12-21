@@ -1,0 +1,70 @@
+name: Local stack checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: dataquality
+          POSTGRES_USER: dataquality
+          POSTGRES_PASSWORD: ci-disposable-only
+        ports:
+          - "127.0.0.1:45432:5432"
+        options: >-
+          --health-cmd "pg_isready -U dataquality -d dataquality"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      DQP_MODE: local
+      DQP_ORIGIN: http://127.0.0.1:5173
+      DQP_DB_HOST: 127.0.0.1
+      DQP_DB_PORT: "45432"
+      POSTGRES_PASSWORD: ci-disposable-only
+      POLARS_MAX_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check whitespace in the checkout change
+        run: git diff --check HEAD^ HEAD
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install locked Python dependencies
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.11.16
+          uv sync --locked --no-build --no-python-downloads
+          uv pip check
+      - name: Verify migrations and run PostgreSQL tests
+        working-directory: backend
+        run: |
+          uv run --no-sync alembic upgrade head
+          uv run --no-sync alembic check
+          uv run --no-sync python -m pytest -q
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.13.0"
+          package-manager-cache: false
+      - name: Verify the web application
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts --engine-strict --strict-peer-deps --no-audit --no-fund
+          npm ls --all > /dev/null
+          npm run typecheck
+          npm test
+          npm run build
