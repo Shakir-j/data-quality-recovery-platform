@@ -2,7 +2,7 @@
 
 ## Reproduce
 
-Run from the repository root after the [local setup](../README.md#reproduce-in-a-fresh-location). The [script](../backend/evaluate_analysis.py) reuses the private Python environment and caches a checksum-verified archive outside Git. No GPU or web service is needed for scoring.
+Run from the repository root after the [local setup](runbook.md#reproduce-in-a-fresh-location). The [script](../backend/evaluate_analysis.py) reuses the private Python environment and caches a checksum-verified archive outside Git. No GPU or web service is needed for scoring.
 
 ```powershell
 $py = Join-Path $env:LOCALAPPDATA 'Shakir\DataQualityPlatform\python\Scripts\python.exe'
@@ -39,4 +39,32 @@ Orders used 2,400/800/800 with K=24. Bikes used 10,427/3,476/3,476 with K=102. T
 
 **Untouched controls.** On original held-out orders, global/contextual/forest flagged 1/4/13 of 800. On unlabelled original bike data they flagged 120/188/82 of 3,476. These counts cannot establish fraud or natural error rates. Time drift and legitimate peaks can produce alerts. Context caught every injected quiet-hour case but only 47.1% of mixed weather cases. Forest caught 97.1% of mixed cases and none of the quiet-hour cases. Keep the two views separate. Exploratory in-app fitting uses the submitted accepted population itself, so these held-out metrics do not describe expected precision on a new upload.
 
-**False-positive evaluation for Phase 4.** Review a sample of both flagged and unflagged observations across time periods and groups. Record confirmed problems, legitimate unusual values and unresolved cases separately. Report review burden at a fixed budget and avoid treating unreviewed observations as verified negatives.
+## Phase 4 review burden
+
+Run `& $py -B backend/review_alerts.py` with the private Python path above. The [review script](../backend/review_alerts.py) reuses the archive, training prefix, seed 276 and frozen thresholds. This diagnostic uses validation only. No held-out retuning or new human labels.
+
+| Dataset and method | Untouched alerts | Alerts after injection | Known injections in top K |
+|---|---:|---:|---:|
+| Orders · global | 0 | 6 | 8 / 24 |
+| Orders · contextual | 5 | 23 | 19 / 24 |
+| Orders · forest | 16 | 29 | 11 / 24 |
+| Bikes · global | 85 | 108 | 24 / 102 |
+| Bikes · contextual | 180 | 257 | 82 / 102 |
+| Bikes · forest | 170 | 203 | 26 / 102 |
+
+Threshold counts and fixed-budget rankings answer different questions. Top K can include rows below threshold. On orders, all five contextual alerts on the unmodified series were among ten deliberately legitimate large orders. The generator preserves normal pricing and weight relationships. Magnitude alone can still trigger review.
+
+For bikes, split validation chronologically in two and inspect the strongest flagged and middle-ranked unflagged observation in each hour band. Counts show alerts / observations on untouched data. Examples use local dataset dates in 2012.
+
+| Half · hours | Alerts | Strongest alert | Unflagged comparison |
+|---|---:|---|---|
+| First · 00–05 | 20 / 432 | May 20, 03h · 66 rentals | Mar 22, 04h · humidity 1.0 |
+| First · 06–17 | 58 / 868 | Apr 21, 10h · 482 rentals | Apr 24, 11h · wind .3881 |
+| First · 18–23 | 0 / 438 | None | May 5, 21h · 269 rentals |
+| Second · 00–05 | 46 / 436 | Jul 15, 01h · 168 rentals | Jun 21, 00h · 69 rentals |
+| Second · 06–17 | 54 / 870 | Jun 23, 10h · 494 rentals | Jun 7, 08h · 681 rentals |
+| Second · 18–23 | 2 / 432 | Jul 4, 22h · 502 rentals | Jun 7, 22h · 228 rentals |
+
+At 22h the training middle half was 58–144 rentals. A three-IQR upper fence of 402 explains the 502 alert and the absence of a flag at 228. At 08h the upper quartile was 431.75 with a much wider spread, so even 681 remained below its fence. Quiet-hour burden rose from 20 to 46 alerts. Season, weekday mix and demand drift are plausible explanations. No source error was confirmed. All natural examples remain unresolved.
+
+Keep contextual IQR as the primary ranking. It surfaced the most injections at both fixed budgets, while the controls demonstrate review cost. Grouping more finely risks sparse references. Test proposed weekday or season groups on a fresh chronological split with independently adjudicated examples before changing thresholds. The interface shows the reference group, mathematical limits and checks for legitimate peaks. A negative lower fence is possible even for a nonnegative measure.

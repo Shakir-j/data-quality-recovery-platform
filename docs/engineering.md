@@ -17,15 +17,31 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-Milestones 1–10 are complete and approved. Milestones 11–12 are planned. A local 100,000-record run remains a future measurement target beyond the current input cap.
+All 12 development milestones are complete and approved for publication. The local application remains the verified demonstration environment.
 
 ### Version-control checkpoints
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
 
+## Milestones 11–12 · Local release preparation
+
+[Operations](operations.md) · [Stage measurements](performance.md) · [Alert review](evaluation.md#phase-4-review-burden) · [Rehearsal](runbook.md#explore-advisory-analysis)
+
+**Retention.** Deleting child rows directly would hit the immutable-source and publication triggers. Migration 0007 keeps the guards and scopes the operator exception by expired workspace. One import is the atomic unit. The workspace lock and fresh job check prevent reclaiming live work. Disposable tests covered rollback, repeat execution, grace periods, contention, stale publications, corrections, findings and reports. The development database received a read-only plan only.
+
+**Performance.** The 100,000-row synthetic test took 25.34 seconds with one simulated lease loss. Publication dominated. An insert variant showed no advantage, so the existing worker stayed intact. Revision-one reads skip redundant later-version checks. UTF-8 CSV output avoids a second full text copy. Verified exports still require a bounded buffer. Supported limits are unchanged.
+
+**Product.** Quality rates divide current completed reconciliation counts by records, avoiding an average of percentages. Drafts contribute only to the import inventory. Scoring coverage accompanies advisory counts. Workflow links move keyboard focus, and evidence separates group limits from forest attribution. Rounded boundaries have an unrounded disclosure. The fixed-budget review found real review costs even for deliberately legitimate synthetic orders.
+
+**Verification.** A fresh private Windows install resolved both locks after downloading missing packages. The migration rehearsal preserved a corrected revision's export byte for byte. Alembic reported no drift. The integrated run passed 167 backend cases initially and all 48 frontend cases, strict TypeScript and production build. One order-dependent test assumed two imports in the same PostgreSQL transaction would sort by submission time. Their timestamps tie. The stronger assertion now checks both IDs, revisions and flag counts. All six analysis tests passed on the focused rerun, bringing coverage to 168 backend and 48 frontend cases. No production code changed after the run.
+
+Automated browser rehearsal covered 1,680, 1,366 and 390 pixel layouts, keyboard schema review, navigation, synthetic CSV processing, two advisory flags, correction of #1, fresh analysis and an accepted CSV download. Revision 2 had 101 accepted, one duplicate, one conflict and zero invalid. Approval followed review of the engineering report. The browser results above come from automated checks. Public deployment remains a separate decision.
+
+**Preservation and resources.** Counts and sorted row checksums matched across all nine import-related tables for the 27 pre-existing imports, including 12,947 versions. No disposable schemas remained. The final snapshot showed 3.34 GiB free RAM, 162.58 GiB free disk, system CPU at 17% and PostgreSQL at 125.6 MiB and 0.09% CPU. These are post-test observations. Peak benchmark process memory is reported separately.
+
 ## Milestones 9–10 · Advisory analysis and browser integration
 
-[Analysis design](design.md#advisory-analysis) · [Evaluation and attribution](evaluation.md) · [Browser example](../README.md#explore-advisory-analysis)
+[Analysis design](design.md#advisory-analysis) · [Evaluation and attribution](evaluation.md) · [Browser example](runbook.md#explore-advisory-analysis)
 
 **Why separate analysis?** A validation error breaks an agreed rule. A statistical flag identifies an unusual accepted row. Grouping both under invalid records would bias the reference population, change exports and obscure the reason for a decision. The dashboard sums mutually exclusive outcomes only across current reconciled revisions. Primary flags are shown separately, and unscored imports have no flag count.
 
@@ -41,13 +57,13 @@ The automated browser walkthrough used the synthetic CSV and the order_id key. T
 
 **Acceptance.** The project owner reviewed the engineering report, anomaly results, desktop dashboard and mobile interface and approved both milestones for publication. The independent review covered the displayed results and interface. The end-to-end workflow evidence above comes from automation.
 
-**Phase 4 considerations.** Review dashboard hierarchy and typography at narrow widths, improve analytical visualizations and clarify anomaly explanations. Evaluate false positives using reviewed examples of legitimate peaks and shifts in demand. These items remain open.
+**Phase 4 considerations.** Review dashboard hierarchy and typography at narrow widths, improve analytical visualizations and clarify anomaly explanations. Evaluate false positives using reviewed examples of legitimate peaks and shifts in demand. See the Phase 4 review above for outcomes.
 
 **Limits.** No calibrated probabilities, causal attribution, general proof of feature suitability or full accessibility certification. Only the top 50 examples per method are retained. One worker shares time between analysis and ingestion. The 4 MiB and 10,000-row limits remain unchanged.
 
 ## Milestones 7–8 · Corrections and JSON ingestion
 
-See the [revision model](design.md#corrections-and-selective-reprocessing), [paired examples](../README.md#try-json-and-corrections) and [API workflow](../README.md#programmatic-json-example).
+See the [revision model](design.md#corrections-and-selective-reprocessing), [paired examples](runbook.md#try-json-and-corrections) and [API workflow](runbook.md#programmatic-json-example).
 
 **Selective reprocessing.** The [PostgreSQL comparison](../backend/tests/test_corrections.py) edited three of 1,000 rows. #253 became a duplicate of #1, #252 changed keys and became accepted, and #254 changed from invalid to a conflict with #250. Only three distinct rows underwent validation. Each preview and approval evaluated both old and new values, giving 12 one-row evaluations. Accepted references were checked. Zero dependent rows required reclassification. Storage grew from 1,000 to 1,003 versions.
 
@@ -69,7 +85,7 @@ Three preview and approval pairs took 0.1412 s through the test client with data
 
 **Acceptance.** Milestone 6 was approved after review of the engineering report covering 155 automated tests, 15 fault scenarios, a process restart experiment and browser verification. No separate manual test run was reported.
 
-See the [recovery contract](design.md#recovery-contract), [interactive demo](../README.md#reproduce-a-worker-interruption) and [fault tests](../backend/tests/test_recovery.py). PostgreSQL revision `0004_reconciliation` already had an interrupted state, an attempt counter and a timestamp. Reusing them avoided another queue, migration or dependency.
+See the [recovery contract](design.md#recovery-contract), [interactive demo](runbook.md#reproduce-a-worker-interruption) and [fault tests](../backend/tests/test_recovery.py). PostgreSQL revision `0004_reconciliation` already had an interrupted state, an attempt counter and a timestamp. Reusing them avoided another queue, migration or dependency.
 
 ### Decisions and regression evidence
 
@@ -109,7 +125,7 @@ Automated browser verification of the production frontend in an isolated demo sh
 
 **Independent acceptance.** The manual browser review confirmed 12 rows, 10 validation passes (83.33%), 5 accepted, 3 duplicates, 2 conflicts, 2 invalid and 2 findings. All three fields were required. Only `order_id` formed the business key. The review also confirmed Decimal equivalence for `700.0` and `700.00`, duplicate references and highlighted differences in conflict comparisons.
 
-See the [design](design.md#reconciliation) and [manual demo](../README.md#reproduce-the-reconciliation-demo). New CSV imports have exact matching within one import. The 4 MiB, 10,000-record, 64-column and 250-row group limits are unchanged.
+See the [design](design.md#reconciliation) and [manual demo](runbook.md#reproduce-the-reconciliation-demo). New CSV imports have exact matching within one import. The 4 MiB, 10,000-record, 64-column and 250-row group limits are unchanged.
 
 ### Decisions and defects
 
@@ -158,7 +174,7 @@ After ANALYZE on the 10,000-row mostly unique case, a selective single-hash prob
 
 ## Milestone 4 · Schema and validation
 
-[Demo and API runbook](../README.md#reproduce-the-validation-demo) · [Validation contract and bounds](design.md#validation-contract) · [Expected results and failure injection](../backend/tests/test_schema_api.py)
+[Demo and API runbook](runbook.md#reproduce-the-validation-demo) · [Validation contract and bounds](design.md#validation-contract) · [Expected results and failure injection](../backend/tests/test_schema_api.py)
 
 ### Decisions, defects and interview lessons
 
@@ -209,7 +225,7 @@ The [editor regression test](../frontend/tests/Validation.test.tsx) checks that 
 
 ## Milestone 3 · Local CSV ingestion and recovery
 
-The first public checkpoint is [bc68518](https://github.com/Shakir-j/data-quality-recovery-platform/commit/bc68518781c4b1495ed2740ec416cedd9296cf01). See the [workflow, API and reproduction commands](../README.md).
+The first public checkpoint is [bc68518](https://github.com/Shakir-j/data-quality-recovery-platform/commit/bc68518781c4b1495ed2740ec416cedd9296cf01). See the [workflow, API and reproduction commands](runbook.md).
 
 ### 2026-12-18 · Final engineering review
 
@@ -282,7 +298,7 @@ These single runs use a local test client, real PostgreSQL and deliberately shor
 
 ## 2026-12-17 · Milestone 2 connected application
 
-The [Windows runbook](../README.md) covers startup, shutdown, checks and restart after sleep. Milestone 2 was approved after local verification.
+The [Windows runbook](runbook.md) covers startup, shutdown, checks and restart after sleep. Milestone 2 was approved after local verification.
 
 ### Decisions and lessons
 
