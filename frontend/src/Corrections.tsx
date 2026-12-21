@@ -22,7 +22,7 @@ function Comparison({ entry, names }: { entry: Change; names: string[] }) {
 
 export function CorrectionHistory({ path, names }: { path: string; names: string[] }) {
   const { data, feedback } = useData<(Change & { approved_at: string })[]>(path)
-  return <section className="card validation-list">
+  return <section className="card validation-list" id="corrections" tabIndex={-1}>
     <div className="card-heading"><h2>Correction history</h2></div>
     {feedback || data?.map(entry => <details className="affected correction" key={entry.revision}>
       <summary>Revision {entry.revision} · Record {entry.ordinal} · {entry.outcome}</summary>

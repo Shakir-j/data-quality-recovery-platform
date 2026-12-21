@@ -56,7 +56,7 @@ export function History({ revision, workspaceId, completed = false, recovery = f
       <div className="empty"><img src="/empty.svg" width="308" height="152" alt="" />
         <h3>{recovery ? 'No interruptions or findings' : completed ? 'No completed imports yet' : 'No imports yet'}</h3>
         <p>{recovery ? 'Check import history for current progress.' : completed ? 'Finish a draft to see results here.' : 'Import CSV or JSON to check quality, resolve conflicts and investigate unusual records.'}</p>
-        {!completed && !recovery && <a className="text-link" href="#/new">Try a synthetic example →</a>}</div> :
+        {!completed && !recovery && <a className="button primary" href="#/new">Try a synthetic example <Icon name="right" size={16}/></a>}</div> :
       <>
         {data.total > 1 && <div className="history-tools">
           <input type="search" aria-label="Search imports" placeholder="Search filenames" value={query}
@@ -150,11 +150,12 @@ export function NewImport({ workspaceId }: { workspaceId: string }) {
         <button className="button" disabled={busy} aria-pressed={jsonMode} onClick={() => mode(true)}>JSON</button>
       </div>
       <div className="demo-line">
-        <button className="text-link" disabled={busy} onClick={() => choose([sampleFile(jsonMode)])}>
+        <button className="button" disabled={busy} onClick={() => choose([sampleFile(jsonMode)])}>
           Load synthetic {jsonMode ? 'JSON' : 'CSV'} example</button>
-        <span>103 orders · Choose <strong>order_id</strong> as the only business key after preview.
-          Explore missing keys, duplicates, conflicts and unusual shipments.</span>
+        <span><strong>Guided demo · 103 orders</strong><br/>Load an example without opening a file.
+          After preview, choose <strong>order_id</strong> as the only business key.</span>
       </div>
+      <p className="source-label" role="status">{selection ? 'Ready to preview · '+selection.file.name : 'Or use your own data'}</p>
       <input type="file" aria-label={jsonMode ? 'JSON file' : 'CSV file'}
         accept={jsonMode ? '.json,application/json' : '.csv,text/csv'} hidden ref={picker}
         onChange={e => { choose(e.target.files); e.target.value = '' }} />
@@ -269,12 +270,14 @@ export function ImportView({ id }: { id: string }) {
     </div>
     {error && <Feedback message={error} />}
     {done && item.processor === 'reconciliation-v1' && <nav className="jump" aria-label="Import sections">
-      {['quality','analysis',...(item.rejected ? ['findings'] : []),'records','exports'].map(id =>
+      {['quality','analysis',...(item.rejected ? ['findings'] : []),'records',
+        ...((item.revision ?? 1) > 1 ? ['corrections'] : []),'exports'].map(id =>
         <button key={id} className="text-link" onClick={() => {
           const target = document.getElementById(id)
           target?.focus({preventScroll:true})
           target?.scrollIntoView?.({block:'start'})
         }}>{id === 'analysis' ? 'Anomaly analysis' : id === 'records' ? 'Records & corrections' :
+          id === 'quality' ? 'Summary' : id === 'corrections' ? 'Correction history' :
           id[0]!.toUpperCase()+id.slice(1)}</button>)}
     </nav>}
     <section className="card progress-card">

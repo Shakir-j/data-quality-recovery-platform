@@ -104,7 +104,8 @@ function Identity({ config, change }: { config: Config; change?: (key: number[])
   if (!key) return null
   return <section className="identity" aria-label="Record identity">
     <h3>Record identity</h3>
-      {change && <p>Required fields need a value. A business key identifies the same entity across rows.</p>}
+      {change && <p><strong>Required</strong> checks for a value. A <strong>business key</strong> identifies the same entity across rows.
+        For orders, require the customer when needed and use the order ID alone to match.</p>}
     <p><strong>{key.length ? 'Business key · ' + key.map(i => config.columns[i]!.name).join(' + ')
       : 'Full record · exact duplicates only'}</strong></p>
     <p>Only records that pass validation can match. The first accepted record in this file is the reference.
@@ -123,7 +124,7 @@ function Identity({ config, change }: { config: Config; change?: (key: number[])
 function Saved({ config }: { config: Config }) {
   return <>
     <Identity config={config} />
-    <div className="scroll schema-review"><table><thead><tr><th>Column</th><th>Selected type</th><th>Rules</th></tr></thead>
+      <div className="scroll schema-review" tabIndex={0} role="region" aria-label="Saved rules"><table><thead><tr><th>Column</th><th>Selected type</th><th>Rules</th></tr></thead>
       <tbody>{config.columns.map((c,i) => <tr key={c.name}><th>{c.name}</th>
         <td>{types[c.kind]}</td><td>{describe(c, config.business_key?.includes(i))}</td></tr>)}</tbody></table></div>
     <div className="review-comparisons"><strong>Column comparisons · {config.comparisons.length}</strong>

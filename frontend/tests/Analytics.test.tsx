@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { Analytics } from '../src/Analytics'
+import { Analytics, Overview } from '../src/Analytics'
 import { History, ImportView, sampleFile } from '../src/Imports'
 
 afterEach(() => {cleanup(); vi.unstubAllGlobals()})
@@ -29,6 +29,8 @@ test('analysis uses the displayed revision for submission, evidence and record i
   expect(await screen.findByRole('combobox',{name:'Detection method'})).toBeTruthy()
   fireEvent.click(screen.getByText('Record #8'))
   expect(await screen.findByText('"D083"')).toBeTruthy()
+  expect(screen.getByText('amount is unusually high')).toBeTruthy()
+  expect(screen.getByText('Upper limit').nextElementSibling?.textContent).toBe('50')
   expect(fetch.mock.calls[1]![1]?.method).toEqual('POST')
   expect(fetch.mock.calls.every(([url]) => String(url).endsWith('revision=4'))).toBe(true)
 })
@@ -57,4 +59,29 @@ test('an inaccessible import has safe guidance and a route back', async () => {
   expect((await screen.findByRole('alert')).textContent).toContain('current workspace')
   expect(screen.queryByText(/private name/)).toBeNull()
   expect(screen.getByRole('link').getAttribute('href')).toBe('#/dashboard')
+})
+
+test('workspace rates use rows, with partial scoring and retries counted separately', () => {
+  const sample = {id:'a',filename:'orders.csv',created_at:'',byte_count:99,revision:2,attempt:1,
+    processor:'reconciliation-v1',status:'completed' as const,checkpoint:90,processed:90,total:90,
+    rejected:0,error:null,duplicates:3,conflicts:2}
+  render(<Overview items={[{...sample,analysis_status:'completed',flagged:4},
+    {...sample,id:'b',total:10,processed:5,rejected:5,checkpoint:10,attempt:2},
+    {...sample,id:'c',status:'preview'}]} />)
+  expect(screen.getByText('Validation pass rate').nextElementSibling?.textContent).toBe('95%')
+  expect(screen.getByText('Total imports').nextElementSibling?.textContent).toBe('3')
+  expect(screen.getByText('85')).toBeTruthy()
+  expect(screen.getByText(/advisory flags/).textContent).toContain('4')
+  expect(screen.getByText(/1 of 2 imports scored/)).toBeTruthy()
+  expect(screen.getByText(/1 interrupted/)).toBeTruthy()
+})
+
+test('demo selection is explicit and switching formats clears it', async () => {
+  const { NewImport } = await import('../src/Imports')
+  render(<NewImport workspaceId="test"/>)
+  fireEvent.click(screen.getByRole('button',{name:'Load synthetic CSV example'}))
+  expect(screen.getByRole('status').textContent).toContain('order-review.csv')
+  fireEvent.click(screen.getByRole('button',{name:'JSON'}))
+  expect(screen.getByRole('status').textContent).toContain('own data')
+  expect(screen.getByRole('button',{name:'Upload & preview'}).hasAttribute('disabled')).toBe(true)
 })

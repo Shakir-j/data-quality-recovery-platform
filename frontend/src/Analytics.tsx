@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Icon } from './Icon'
 import { Feedback, Pager, pages, useData } from './controls'
 import { problemText, request, type ImportItem, type ResultRow } from './api'
 
@@ -17,19 +18,33 @@ export function Overview({ items }: { items: ImportItem[] }) {
   const dup = sum(r => r.duplicates ?? 0), conflict = sum(r => r.conflicts ?? 0)
   const invalid = sum(r => r.rejected)
   const counts = [total-dup-conflict-invalid,dup,conflict,invalid]
-  if (!total) return null
+  if (!items.length) return null
+  const rate = (count: number) => total ? pages(Math.round(10000 * count / total) / 100) + '%' : '—'
+  const metrics = [
+    ['Total imports', pages(items.length), population.length + ' reconciled', 'file'],
+    ['Records processed', pages(total), 'Completed reconciliations', 'database'],
+    ['Accepted', pages(counts[0]!), total ? rate(counts[0]!) + ' of records' : 'Awaiting results', 'check'],
+    ['Validation pass rate', rate(total - invalid), pages(total - invalid) + ' passed validation', 'shield'],
+  ] as const
   return <section className="card overview" aria-label="Workspace quality">
-    <div>
+    <dl className="headline-metrics">{metrics.map(([label,value,note,icon]) =>
+      <div key={label}><dt><Icon name={icon} size={17}/>{label}</dt>
+        <dd>{value}</dd><dd>{note}</dd></div>)}</dl>
+    <div className="balance">
       <h2>Record outcomes</h2>
-      <p className="scope">{pages(total)} records · {population.length} reconciled {population.length === 1 ? 'import' : 'imports'} · latest revisions</p>
-      <Distribution counts={counts} />
-      <div className="legend">{['Accepted','Duplicates','Conflicts','Invalid'].map((s,i) =>
-        <span key={s}>{s} <strong>{pages(counts[i]!)}</strong></span>)}</div>
+      {total ? <>
+        <Distribution counts={counts} />
+        <div className="legend">{['Accepted','Duplicates','Conflicts','Invalid'].map((s,i) =>
+          <span key={s}>{s} <strong>{i ? pages(counts[i]!) : pages(counts[0]!)+' rows'}</strong></span>)}</div>
+        <p className="scope">Latest revisions only. Duplicates and conflicts passed validation.</p>
+      </> : <p className="scope">Complete a reconciliation import to see quality metrics.</p>}
     </div>
     <div className="activity">
-      <p><strong>{runs.length ? pages(sum(r => r.flagged ?? 0)) : '—'}</strong> advisory flags</p>
-      <span>{runs.length} of {population.length} imports scored · primary method</span>
-      <a href="#/recovery" className="text-link">{recovering.length} interrupted, retried or failed →</a>
+      <h2>Review activity</h2>
+      <p><strong>{runs.length ? pages(runs.reduce((n,r) => n+(r.flagged ?? 0),0)) : '—'}</strong> advisory flags</p>
+      <span>{runs.length} of {population.length} {population.length === 1 ? 'import' : 'imports'} scored · primary method</span>
+      {recovering.length ? <a href="#/recovery" className="text-link">{recovering.length} interrupted, retried or failed →</a>
+        : <span>No interruptions, retries or failures</span>}
     </div>
   </section>
 }
@@ -45,6 +60,29 @@ type AnalysisState = { status: string; attempt?: number; generation: number; rep
 const ongoing = (r: AnalysisState) => ['queued','running','retry'].includes(r.status)
 const labels: Record<string,string> = { context: 'Contextual IQR', iqr: 'Global IQR', forest: 'Isolation Forest' }
 const number = (x: number) => Number(x.toPrecision(4)).toString()
+const limit = (x: number) => Number(number(x)) === x ? String(x) : '≈ '+number(x)
+
+function Explanation({ e, context, forest }: { e: Evidence; context: string | null; forest: boolean }) {
+  const group = e.group != null ? 'with '+context+' = '+e.group : 'across this import'
+  const direction = Number(e.value) > e.upper ? 'above' : Number(e.value) < e.lower ? 'below' : 'within'
+  return <div className="explanation">
+    <h4>{forest ? 'Unusual combination of values' : e.field + ' is unusually ' + (direction === 'above' ? 'high' : 'low')}</h4>
+    <p>{forest && 'Supporting comparison only. '}<strong>{e.field} · {e.value}</strong> is {direction} the statistical
+      range for accepted records {group}.</p>
+    <dl className="limits">
+      <div><dt>Lower limit</dt><dd>{limit(e.lower)}</dd></div>
+      <div><dt>Upper limit</dt><dd>{limit(e.upper)}</dd></div>
+      <div><dt>Beyond middle 50%</dt><dd>{number(e.deviation)} IQR</dd></div>
+    </dl>
+    {(limit(e.lower) !== String(e.lower) || limit(e.upper) !== String(e.upper)) &&
+      <details><summary>Unrounded statistical limits</summary><p>{e.lower} to {e.upper}</p></details>}
+    <p>These limits describe variation. {e.lower < 0 && 'A negative limit can occur even for a quantity that cannot be negative. '}
+      Your validation rules still determine which values are allowed.</p>
+    <p><strong>Check next</strong> · Compare {e.field} with the source, units and decimal placement.
+      {forest ? ' Check how the measures fit together. The comparison cannot explain individual tree decisions.'
+        : ' Check for a legitimate peak or a different group before treating it as an error.'}</p>
+  </div>
+}
 
 function Source({ url, names }: {url: string; names: string[]}) {
   const { feedback, data } = useData<ResultRow>(url)
@@ -77,7 +115,8 @@ function Investigation({ report, base, revision, names }: {
         {item.bands.map((n,i) => <div key={i} className="band">
           <span>{['≤ '+number(cutoff*.5),'> '+number(cutoff*.5)+' to '+number(cutoff*.8),
             '> '+number(cutoff*.8)+' to '+cutoff,'> '+cutoff+' · flag'][i]}</span>
-          <div><div style={{width: (100*n/item.scored)+'%'}} /></div><strong>{pages(n)}</strong>
+          <div aria-hidden="true"><div style={{width: (100*n/item.scored)+'%'}} /></div>
+          <strong>{pages(n)}</strong><small>{pages(Math.round(10000*n/item.scored)/100)}%</small>
         </div>)}
       </div>
       <div>
@@ -104,11 +143,7 @@ function Investigation({ report, base, revision, names }: {
             <strong>Record #{e.ordinal}</strong><span>{e.field} · {e.value}</span>
             <b>Score {number(e.score)}</b></summary>
           {selected === e.ordinal && <div>
-            <p>{forest ? 'Supporting comparison' : 'Statistical evidence'} · {e.field} is {e.value}.
-              {' '}Reference limits {number(e.lower)} to {number(e.upper)}
-              {e.group ? ' for '+report.context+' = '+e.group : ' across the import'}.
-              {' '}Distance beyond the middle half · {number(e.deviation)} IQR.</p>
-            <p>Check units and source values. Consider legitimate peaks and unusual combinations before investigating further.</p>
+            <Explanation e={e} context={report.context} forest={forest} />
             <Source url={base+'/results/'+e.ordinal+'?revision='+revision} names={names} />
           </div>}
         </details>)}
