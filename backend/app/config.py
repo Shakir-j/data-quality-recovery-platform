@@ -21,7 +21,9 @@ class Settings:
         mode = os.environ.get("DQP_MODE", "production")
         origin = os.environ["DQP_ORIGIN"]
         url = urlsplit(origin)
-        if mode not in {"local", "production"} or not url.hostname or url.username:
+        if (mode not in {"local", "production"} or not url.hostname or "@" in url.netloc
+                or any(c.isspace() or c in ",\\*" for c in origin)
+                or url.port == 0 or url.netloc.endswith(":")):
             raise ValueError("Invalid mode or browser origin")
         if origin != f"{url.scheme}://{url.netloc}" or url.scheme not in {"https", "http"}:
             raise ValueError("Provide a single origin without a path")

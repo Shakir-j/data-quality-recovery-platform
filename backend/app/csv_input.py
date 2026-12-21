@@ -107,7 +107,7 @@ def inspect_csv(data):
 
 def spreadsheet_cell(value: str) -> str:
     # Quote via csv.writer as well. Quoting alone does not disable formulas.
-    stripped = re.sub(r"^[\s\ufeff\u200b]+", "", value)
+    stripped = re.sub(r"^[\s\ufeff\u200b-\u200f\u202a-\u202e\u2060-\u206f]+", "", value)
     if value.startswith(("\t", "\r", "\n")) or stripped.startswith(tuple("=+-@＝＋－＠")):
         return "'" + value
     return value

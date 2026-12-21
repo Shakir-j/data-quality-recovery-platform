@@ -2,7 +2,7 @@ import sqlalchemy as sa
 
 from .config import Settings
 
-HEAD = "0006_analysis"
+HEAD = "0007_retention"
 metadata = sa.MetaData()
 workspaces = sa.Table(
     "workspaces", metadata,
@@ -136,6 +136,8 @@ versions = sa.Table(
     sa.Index("ix_accepted_match", "import_id", "match_hash",
              postgresql_where=sa.text("outcome = 'accepted'")),
     sa.Index("ix_record_outcome", "import_id", "outcome", "ordinal"),
+    sa.Index("ix_reference_cleanup", "import_id", "related_ordinal", "related_valid_from",
+             postgresql_where=sa.text("related_ordinal IS NOT NULL")),
     import_ref(),
 )
 

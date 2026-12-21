@@ -68,10 +68,15 @@ def test_csv_json_report_and_scope(settings, db):
             assert c.get(p+"/export?kind=reconciliation").content == original
             reports.append(report)
         assert reports[0] == reports[1]
-        assert c.get(URL).json()["items"][0]["flagged"] == 1
+        # Transaction timestamps tie in this fixture. History breaks ties by UUID.
+        def flags():
+            return {URL+"/"+row["id"]: (row["revision"], row["flagged"])
+                    for row in c.get(URL).raise_for_status().json()["items"]}
+
+        assert flags() == {csv: (1, 1), path: (1, 1)}
         correct(c, path, proposal(64,1,"B"))
         assert c.get(url).json()["report"] == reports[0]
-        assert c.get(URL).json()["items"][0]["flagged"] is None
+        assert flags() == {csv: (1, 1), path: (2, None)}
 
 
 def test_feature_caps_missing_markers_and_leakage():

@@ -20,7 +20,10 @@ export async function request(path: string, method = 'GET', upload?: { file: Fil
     if (response.status === 401) throw new ConnectionError('expired')
     if (response.status === 404) throw new ApiError('This import is unavailable in the current workspace. Return to import history or upload a new copy.')
     if (response.status === 412) throw new ConnectionError('changed')
-    if (response.status === 503 && !upload) throw new ConnectionError('storage')
+    if (response.status === 503 && !upload) {
+      if (response.headers.get('Retry-After')) throw new ApiError('Downloads are busy. Try again in a few seconds.')
+      throw new ConnectionError('storage')
+    }
     if ([502, 504].includes(response.status)) throw new ConnectionError('offline')
     if (!response.ok) {
       const data = await response.json().catch(() => null)

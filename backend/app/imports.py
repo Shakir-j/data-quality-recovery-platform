@@ -4,7 +4,7 @@ import csv
 import json
 from typing import Literal
 from datetime import datetime
-from io import BytesIO, StringIO
+from io import BytesIO, TextIOWrapper
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -102,7 +102,7 @@ class Results(BaseModel):
 def owner(request, db, lock=False, expected=None):
     cookie = request.app.state.settings.cookie
     query = sa.select(workspaces.c.id).where(identity(request.cookies.get(cookie)))
-    workspace = db.scalar(query.with_for_update() if lock else query)
+    workspace = db.scalar(query.with_for_update(read=not lock, key_share=not lock))
     if workspace is None:
         raise HTTPException(401)
     if expected is not None and workspace != expected:
@@ -226,8 +226,7 @@ async def receive(request, response, filename, idempotency_key, workspace_id, as
     workspace = await run_in_threadpool(authorize, request, workspace_id)
     check_name(filename, ".json" if as_json else ".csv")
     media = "application/json" if as_json else "text/csv"
-    if (request.headers.get("content-type", "").split(";")[0].strip().lower() != media
-            or request.headers.get("content-encoding", "identity") != "identity"):
+    if not accepts(request, media):
         raise HTTPException(415)
     length = request.headers.get("content-length")
     if length is not None and (not length.isdecimal() or len(length) > 10 or int(length) > MAX_BYTES):
@@ -380,8 +379,8 @@ def save_schema(request, import_id, data):
 async def configure(request: Request, import_id: UUID):
     """Send JSON with config and config_digest (explicit null on first save). See README."""
     await run_in_threadpool(authorize, request, None)
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-        raise HTTPException(422)
+    if not accepts(request, "application/json"):
+        raise HTTPException(415, detail="JSON_REQUIRED")
     data = bytearray()
     try:
         async with asyncio.timeout(10):
@@ -392,6 +391,12 @@ async def configure(request: Request, import_id: UUID):
     except TimeoutError:
         raise HTTPException(408) from None
     return await run_in_threadpool(save_schema, request, import_id, data)
+
+
+def accepts(request, media):
+    types = request.headers.getlist("content-type")
+    return (len(types) == 1 and types[0].split(";")[0].strip().lower() == media
+            and request.headers.getlist("content-encoding") in ([], ["identity"]))
 
 
 @router.post("/{import_id}/start", status_code=202)
@@ -421,6 +426,11 @@ Revision = Annotated[int | None, Query(ge=1, le=101)]
 
 
 def effective(workspace, item):
+    # Revision one has a unique (import, ordinal, 1) even after corrections.
+    if item.revision == 1:
+        return sa.select(versions).where(
+            versions.c.workspace_id == workspace, versions.c.import_id == item.id,
+            versions.c.valid_from == 1).order_by(versions.c.ordinal)
     # Each interval ends at the next version of the same logical ordinal.
     later = versions.alias("later")
     return (sa.select(versions).where(
@@ -635,7 +645,9 @@ def export(request: Request, import_id: UUID, revision: Revision = None,
         category = kind or ("accepted" if item.reconciled else "valid" if item.config_digest else "processed")
         if category not in counts:
             raise HTTPException(422)
-        output = StringIO(newline="")
+        # Encode incrementally rather than materializing another full Unicode copy.
+        encoded = BytesIO()
+        output = TextIOWrapper(encoded, encoding="utf-8", newline="")
         writer = csv.writer(output, quoting=csv.QUOTE_ALL)
         writer.writerow(map(spreadsheet_cell, item.columns))
         count = 0
@@ -646,7 +658,8 @@ def export(request: Request, import_id: UUID, revision: Revision = None,
                 count += 1
         if count != counts[category]:
             raise HTTPException(409)
-        return Response(output.getvalue(), media_type="text/csv", headers={
+        output.flush()
+        return Response(encoded.getvalue(), media_type="text/csv", headers={
             "X-Import-Revision": str(item.revision),
             "Content-Disposition": f'attachment; filename="{category}-{import_id}.csv"',
             "X-Content-Type-Options": "nosniff"})

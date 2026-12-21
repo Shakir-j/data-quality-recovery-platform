@@ -31,7 +31,7 @@ ERRORS = {
     408: ("UPLOAD_TIMEOUT", "Upload timed out. Retry with the same file."),
     409: ("CONFLICT", "Request conflicts with the saved import. Reload and check the schema or processing status."),
     412: ("WORKSPACE_CHANGED", "Workspace changed in another tab. Reload before continuing."),
-    413: ("TOO_LARGE", "Choose a CSV file up to 4 MiB."),
+    413: ("TOO_LARGE", "Choose a CSV or JSON file up to 4 MiB."),
     415: ("CSV_REQUIRED", "Upload an uncompressed text/csv file."),
     429: ("QUOTA", "Workspace limit reached (20 imports or 16 MiB)."),
     422: ("INVALID_REQUEST", "Check the request format."),
@@ -44,11 +44,31 @@ class Health(BaseModel):
     status: Literal["live", "ready"]
 
 
+class ExportLimit:
+    """Hold a slot until the buffered response has actually been sent."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].endswith("/export"):
+            return await self.app(scope, receive, send)
+        slots = scope["app"].state.exports
+        if slots.locked():
+            response = JSONResponse({"error": {
+                "code": "EXPORT_BUSY", "message": "Downloads are busy. Try again.",
+                "request_id": uuid4().hex, "retryable": True,
+            }}, status_code=503, headers={"Cache-Control": "no-store", "Retry-After": "2"})
+            return await response(scope, receive, send)
+        async with slots:
+            return await self.app(scope, receive, send)
+
+
 def create_app(settings: Settings, *, test_connection=None):
     @asynccontextmanager
     async def lifespan(app):
         engine = None if test_connection is not None else make_engine(settings)
         app.state.uploads = asyncio.Semaphore(2)
+        app.state.exports = asyncio.Semaphore(2)
         app.state.session = sessionmaker(
             bind=engine if engine is not None else test_connection,
             join_transaction_mode="create_savepoint",
@@ -81,8 +101,8 @@ def create_app(settings: Settings, *, test_connection=None):
     async def protect(request: Request, call_next):
         request.state.request_id = uuid4().hex
         if request.method not in ("GET", "HEAD", "OPTIONS") and (
-            request.headers.get("origin") != settings.origin
-            or request.headers.get("x-dqp-request") != "1"
+            request.headers.getlist("origin") != [settings.origin]
+            or request.headers.getlist("x-dqp-request") != ["1"]
         ):
             response = failure(request, 403)
         else:
@@ -92,6 +112,9 @@ def create_app(settings: Settings, *, test_connection=None):
                 log.error(json.dumps({"request": request.state.request_id, "error": type(exc).__name__}))
                 response = failure(request, 500)
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
         response.headers["X-Request-ID"] = request.state.request_id
         route = request.scope.get("route")
         log.info(json.dumps({"request": request.state.request_id, "method": request.method,
@@ -100,6 +123,10 @@ def create_app(settings: Settings, *, test_connection=None):
 
     @api.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if exc.status_code == 415 and exc.detail == "JSON_REQUIRED":
+            return failure(request, 415, ("JSON_REQUIRED", "Send uncompressed application/json."))
+        if exc.status_code == 413 and exc.detail == "EDIT_TOO_LARGE":
+            return failure(request, 413, (exc.detail, "Reduce correction data to 128 KiB or less."))
         if exc.status_code == 415 and request.url.path.endswith("/json"):
             return failure(request, 415, ("JSON_REQUIRED", "Send uncompressed application/json."))
         if exc.status_code in (409, 422) and isinstance(exc.detail, dict) and "correction" in exc.detail:
@@ -140,6 +167,7 @@ def create_app(settings: Settings, *, test_connection=None):
                 raise HTTPException(503)
         return Health(status="ready")
 
+    api.add_middleware(ExportLimit)
     api.include_router(sessions.router, prefix=PREFIX)
     api.include_router(imports.router, prefix=PREFIX)
     api.include_router(corrections.router, prefix=PREFIX)

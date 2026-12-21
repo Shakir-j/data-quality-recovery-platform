@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .csv_input import MAX_FIELD, MAX_RECORD, settings_digest
 from .database import analysis, corrections, findings, jobs, versions, workspaces
-from .imports import authorize, completed, confirmed, definition, owner, unique_keys
+from .imports import accepts, authorize, completed, confirmed, definition, owner, unique_keys
 from .reconciliation import canonical, classify, fingerprint, identity, relationship
 from .validation import Index, Strict, Validator
 
@@ -41,14 +41,14 @@ def fail(message, status=409):
 
 async def body(request, model):
     await run_in_threadpool(authorize, request, None)
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-        raise HTTPException(415)
+    if not accepts(request, "application/json"):
+        raise HTTPException(415, detail="JSON_REQUIRED")
     data = bytearray()
     try:
         async with asyncio.timeout(10):
             async for part in request.stream():
                 if len(data) + len(part) > 131072:
-                    raise HTTPException(413)
+                    raise HTTPException(413, detail="EDIT_TOO_LARGE")
                 data.extend(part)
         return model.model_validate(json.loads(data.decode("utf-8"), object_pairs_hook=unique_keys))
     except TimeoutError:
