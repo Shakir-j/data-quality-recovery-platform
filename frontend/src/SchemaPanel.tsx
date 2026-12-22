@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { request, problemText } from './api'
 import { Feedback, useData } from './controls'
+import { RuleCheck, SaveRules } from './Templates'
 
 const types = { string: 'String', integer: 'Integer', decimal: 'Decimal', boolean: 'Boolean',
   date: 'Date', datetime: 'Date and time' }
@@ -20,8 +21,8 @@ type Column = {
   minimum?: string | null; maximum?: string | null; exclude_min?: boolean; exclude_max?: boolean
 }
 type Suggestion = Column & { reason: string; examples: string[] }
-type Config = { business_key?: number[]; columns: Column[]; comparisons: Comparison[] }
-type Review = { reconciliation?: boolean; config_digest: string | null; config: Config | null; frozen: boolean
+export type Config = { business_key?: number[]; columns: Column[]; comparisons: Comparison[] }
+type Review = { dataset_id?: string; reconciliation?: boolean; config_digest: string | null; config: Config | null; frozen: boolean
   sample_size: number; skipped: number; suggestions: Suggestion[] }
 
 function numeric(kind: Kind) {
@@ -121,7 +122,7 @@ function Identity({ config, change }: { config: Config; change?: (key: number[])
   </section>
 }
 
-function Saved({ config }: { config: Config }) {
+export function Saved({ config }: { config: Config }) {
   return <>
     <Identity config={config} />
       <div className="scroll schema-review" tabIndex={0} role="region" aria-label="Saved rules"><table><thead><tr><th>Column</th><th>Selected type</th><th>Rules</th></tr></thead>
@@ -175,7 +176,9 @@ function FieldEditor({ c, hint, update, notice, isKey }: {
         }}>
         {formats[c.kind]!.map(f => <option key={f} value={f}>{f || 'Any text'}</option>)}</select></label>}
     </div>
-    <p className="active-rules"><strong>Active rules</strong> {describe(c, isKey)}</p>
+    <p className="active-rules"><strong>Active rules</strong> {describe(c, isKey)}
+      {isKey && (c.required ? ' · Required even if removed from the key.' : ' · Required automatically while part of the key.')}
+    </p>
     {notice && <p role="status" className="rule-change">{notice}</p>}
     <details><summary>Rules for {c.name}</summary>
       <div className="settings">
@@ -290,12 +293,16 @@ function Editor({ path, review, started }: { path: string; review: Review; start
   }
   if (review.frozen) return <details className="card frozen"><summary>Confirmed schema · {config.columns.length} columns</summary>
     <Saved config={config} /><p>Configuration SHA-256</p><code>{token}</code>
+    {review.reconciliation && <SaveRules config={config} />}
   </details>
   return <form className="card schema" onSubmit={e => { e.preventDefault(); void submit() }}>
     <fieldset disabled={busy}>
       <div className="card-heading"><h2 ref={heading} tabIndex={-1}>{editing ? 'Column settings' : 'Review schema'}</h2>
         <span>{config.columns.length} columns</span></div>
       {editing ? <>
+        {review.reconciliation && <RuleCheck path={path} dataset={review.dataset_id} apply={next => {
+          setConfig(next); setSearch(''); setNotices([]); setError('')
+        }} />}
         <Identity config={config} change={business_key => { setConfig({ ...config, business_key }); setError('') }} />
         <div className="schema-help">
           <p>Suggestions use the first {review.sample_size} records. {review.skipped} with a different field count skipped.
@@ -324,6 +331,8 @@ function Editor({ path, review, started }: { path: string; review: Review; start
           {notices.map((note, i) => note && <p key={i}><strong>{config.columns[i]!.name}</strong> · {note}</p>)}
         </div>}
         <Saved config={config} />
+        {review.dataset_id && <RuleCheck key={token} path={path} dataset={review.dataset_id} />}
+        {review.reconciliation && <SaveRules config={config} />}
         <p className="notice">Saved. Starting freezes these rules. To change them later, upload a new file.</p>
       </>}
       {(problem || error) && <Feedback message={problem || error} />}
@@ -341,5 +350,8 @@ export function SchemaPanel({ path, draft, started }: { path: string; draft: boo
   const { data, feedback } = useData<Review>(path + '/schema', draft ? 0 : 1)
   if (feedback || !data) return feedback
   if (data.frozen !== !draft) return <Feedback message="Import state changed. Reload to see the latest status." />
-  return <Editor review={data} path={path} started={started} />
+  return <>
+    {data.dataset_id && <p className="dataset-link"><a className="text-link" href={'#/datasets/'+data.dataset_id}>View dataset history →</a></p>}
+    <Editor review={data} path={path} started={started} />
+  </>
 }

@@ -1,5 +1,6 @@
 import { Feedback, Pager, pages, useData } from './controls'
 import { SchemaPanel } from './SchemaPanel'
+import { DatasetPicker } from './Monitoring'
 import { ValidationResults } from './ValidationResults'
 import { useRef, useState } from 'react'
 import { problemText, request, type ImportItem, type ImportDetail, type Page, type ResultRow } from './api'
@@ -103,7 +104,9 @@ export function sampleFile(json: boolean) {
     {type:json ? 'application/json' : 'text/csv'})
 }
 
-export function NewImport({ workspaceId }: { workspaceId: string }) {
+export function NewImport({ workspaceId, destination }: { workspaceId: string; destination?: string }) {
+  const [dataset, setDataset] = useState(destination ?? '')
+  const [group, setGroup] = useState(!!destination)
   const [jsonMode, setJsonMode] = useState(false)
   const [text, setText] = useState('')
   const picker = useRef<HTMLInputElement>(null)
@@ -133,9 +136,10 @@ export function NewImport({ workspaceId }: { workspaceId: string }) {
     setError('')
     try {
       const query = new URLSearchParams({ filename: selection.file.name, workspace_id: workspaceId })
+      if (dataset) query.set('dataset_id', dataset)
       const response = await request((jsonMode ? '/imports/json?' : '/imports?') + query, 'POST', selection)
       const item: ImportDetail = await response.json()
-      if (location.hash === '#/new') location.hash = '/imports/' + item.id
+      if (location.hash === (destination ? '#/new/' + destination : '#/new')) location.hash = '/imports/' + item.id
     } catch (problem) { setError(problemText(problem)) }
     finally { setBusy(false) }
   }
@@ -145,6 +149,11 @@ export function NewImport({ workspaceId }: { workspaceId: string }) {
       <p>Review your CSV or flat JSON data before processing.</p></div></div>
     <section className="card upload-card">
       <h2>Source file</h2>
+      {group ? <DatasetPicker value={dataset} busy={busy} change={id => {
+        setDataset(id)
+        if (selection) setSelection({ ...selection, key: crypto.randomUUID() })
+      }} /> : <p className="support">Independent import · <button className="text-link" disabled={busy}
+        onClick={() => setGroup(true)}>Choose a dataset for monitoring</button></p>}
       <div className="source-mode" role="group" aria-label="Source format">
         <button className="button" disabled={busy} aria-pressed={!jsonMode} onClick={() => mode(false)}>CSV</button>
         <button className="button" disabled={busy} aria-pressed={jsonMode} onClick={() => mode(true)}>JSON</button>

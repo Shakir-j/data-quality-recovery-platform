@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { connect, ConnectionError, revoke, workspaceChanged, type Problem, type Workspace } from './api'
 import { Icon, type SymbolName } from './Icon'
 import { History, ImportView, NewImport, Timestamp } from './Imports'
+import { Datasets, Timeline } from './Monitoring'
+import { Templates } from './Templates'
+import './monitoring.css'
+import { WorkspaceScope } from './controls'
 
 const areas = [
   ['dashboard', 'Dashboard', 'dashboard'],
   ['new', 'New import', 'upload'],
+  ['datasets', 'Datasets', 'database'],
+  ['templates', 'Rule templates', 'book'],
   ['details', 'Import details', 'file'],
   ['recovery', 'Recovery & findings', 'shield'],
   ['results', 'Results & export', 'download'],
@@ -97,7 +103,10 @@ export function App() {
   const [route, setRoute] = useState(location.hash)
   const [revision, setRevision] = useState(0)
   const detailId = /^#\/imports\/([\da-f-]{36})$/.exec(route)?.[1]
-  const active = detailId ? 'details' : route === '#/new' ? 'new' : route === '#/results' ? 'results'
+  const dataset = /^#\/datasets\/([\da-f-]{36})$/.exec(route)?.[1]
+  const destination = /^#\/new\/([\da-f-]{36})$/.exec(route)?.[1]
+  const active = detailId ? 'details' : route === '#/new' || destination ? 'new' : route === '#/results' ? 'results'
+    : dataset || route === '#/datasets' ? 'datasets' : route === '#/templates' ? 'templates'
     : route === '#/recovery' ? 'recovery' : 'dashboard'
   const title = areas.find(([name]) => active === name)?.[1]
   const [workspace, setWorkspace] = useState<Workspace>()
@@ -187,6 +196,7 @@ export function App() {
         <span role="status" className="connection" data-online={state === 'Connected'}>{state}</span>
       </header>
       <main id="main" tabIndex={-1}>
+        <WorkspaceScope.Provider value={workspace?.id}>
         {active === 'dashboard' && <div className="heading">
           <div><h1>Dashboard</h1><p>Monitor your imports and workspace activity.</p></div>
           {workspace && !problem && <div className="actions">
@@ -209,7 +219,10 @@ export function App() {
             </>}
           </section> :
           detailId ? <ImportView key={workspace.id + detailId} id={detailId} /> :
-          active === 'new' ? <NewImport key={workspace.id} workspaceId={workspace.id} /> :
+          active === 'new' ? <NewImport key={workspace.id + route} workspaceId={workspace.id} destination={destination} /> :
+          dataset ? <Timeline key={workspace.id + dataset} id={dataset} /> :
+          active === 'datasets' ? <Datasets key={workspace.id} /> :
+          active === 'templates' ? <Templates key={workspace.id} /> :
           active === 'recovery' ? <>
             <div className="heading"><div><h1>Recovery &amp; findings</h1>
               <p>Review interruptions, retries, conflicts, invalid records and previous corrections.</p></div></div>
@@ -222,6 +235,7 @@ export function App() {
             <History key={workspace.id} workspaceId={workspace.id} revision={revision} />
             <WorkspaceInfo session={workspace} end={() => update('end')} />
           </>}
+        </WorkspaceScope.Provider>
       </main>
     </div>
   </div>

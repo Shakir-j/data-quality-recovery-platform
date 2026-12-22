@@ -1,11 +1,19 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { problemText, request } from './api'
 
 export const pages = (n: number) => n.toLocaleString('en-US')
 
+export const WorkspaceScope = createContext<string | undefined>(undefined)
+
+// A second tab can replace the session cookie while a reviewed template is still open.
+export function useCatalog(path: string) {
+  const id = useContext(WorkspaceScope)
+  return id ? path + '?workspace_id=' + id : path
+}
+
 export function Feedback({ message, retry }: { message: string; retry?: () => void }) {
   return <div className="notice problem" role="alert">{message}
-    {retry && <button className="text-link" onClick={retry}>Try again</button>}</div>
+    {retry && <button type="button" className="text-link" onClick={retry}>Try again</button>}</div>
 }
 
 

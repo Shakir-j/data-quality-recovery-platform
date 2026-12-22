@@ -230,6 +230,38 @@ test('integer switch flags empty exclusive intervals and lets users repair them'
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
+test.each([false, true])('manual order key keeps the separate Required preference (%s)', async explicit => {
+  const fetch = transport().mockResolvedValueOnce(Response.json({...review, reconciliation:true,
+    suggestions: ['order_id','region','amount'].map(name => ({name, kind: name === 'amount' ? 'decimal' : 'string',
+      examples:[], format:null, reason:''}))}))
+    .mockImplementationOnce(async (_, init) => Response.json({
+      config: JSON.parse(String(init?.body)).config, config_digest:'saved',
+    }))
+  render(<SchemaPanel path="/imports/orders" draft started={vi.fn()} />)
+  const required = await screen.findByLabelText('Required order_id') as HTMLInputElement
+  if (explicit) fireEvent.click(required)
+  fireEvent.click(screen.getByText('Choose business key columns'))
+  const key = screen.getByLabelText('Key order_id')
+  fireEvent.click(key)
+  expect(required.checked && required.disabled).toBe(true)
+  expect(screen.getByText(explicit ? /Required even if removed/ : /Required automatically/)).toBeTruthy()
+  fireEvent.click(key)
+  expect(required.disabled).toBe(false)
+  expect(required.checked).toBe(explicit)
+  fireEvent.click(key)
+  fireEvent.click(screen.getByLabelText('Required region'))
+  fireEvent.click(screen.getByLabelText('Required amount'))
+  fireEvent.click(screen.getByText('Rules for amount'))
+  fireEvent.change(screen.getByLabelText('Minimum'), {target:{value:'0'}})
+  fireEvent.click(screen.getByText('Save & review schema'))
+  await screen.findByText('Review schema')
+  const config = JSON.parse(String(fetch.mock.calls[1]![1]?.body)).config
+  expect(config.business_key).toEqual([0])
+  expect(config.columns[0].required ?? false).toBe(explicit)
+  expect(config.columns[1].required).toBe(true)
+  expect(config.columns[2]).toMatchObject({kind:'decimal', required:true, minimum:'0', exclude_min:false})
+})
+
 test('identity selection submits header indices and reports mandatory fields on review', async () => {
   const fetch = transport().mockResolvedValueOnce(Response.json({...review, reconciliation:true}))
     .mockImplementationOnce(async (_, init) => Response.json({
