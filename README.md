@@ -25,6 +25,12 @@ For an existing installation, start Docker Desktop and open PowerShell in the re
 
 [More examples](docs/runbook.md#reproduce-the-validation-demo) · [JSON API](docs/runbook.md#programmatic-json-example) · [Worker interruption demo](docs/runbook.md#reproduce-a-worker-interruption)
 
+## Version 2 · Monitor recurring deliveries
+
+Create a named dataset to track separate CSV or JSON imports. Save reviewed rules as versioned templates, check incoming headers and sample values, and compare original quality across deliveries. Corrections appear separately. Monitoring never edits records or changes acceptance.
+
+Try the [five-file orders walkthrough](docs/runbook.md#monitor-recurring-orders) or read the [metric definitions and thresholds](docs/design.md#version-2-monitoring). Export templates and source baselines before the temporary workspace expires. Keep downloaded files private.
+
 ## How it works
 
 ```mermaid

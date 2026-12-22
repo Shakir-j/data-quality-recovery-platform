@@ -23,6 +23,33 @@ All 12 development milestones are complete and approved for publication. The loc
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
 
+## Version 2 · Phase 1 · Data observability
+
+**Acceptance fix · mandatory keys.** A manually selected key and an Orders v1 key both reject blank IDs, but their standalone Required flags can differ. Comparing those flags directly blocked valid comparisons. Monitoring now normalizes mandatory key fields after remapping columns, without editing the frozen schema or processing digest. The editor explains what happens when a key is removed. A membership-only change is reported under Identity. Non-key Required changes still block quality comparisons. Re-export older portable baselines from the dataset if their digest used an implicitly required key.
+
+**Decision.** Use [immutable import membership and source comparisons](design.md#version-2-monitoring) to monitor recurring deliveries. A versioned template is copied into the existing schema review. Every run still validates one import. A correction updates its current outcome without rewriting the source trend. Joining the first approval receipt to job statistics avoids a second snapshot writer and extra recovery state. Comparing two source distributions costs a bounded scan on demand.
+
+**Issues resolved.** A rename mixed with a new field used to lose its suggestion. A single close spelling now yields advice only. Catalog requests check the displayed workspace so another tab replacing its cookie cannot silently save rules in a different session. The first full backend run caught an independent-upload pagination regression. Restored transaction time and the UUID tie-break there. Only linked uploads use insertion time under the workspace lock. All 28 focused import and monitoring cases then passed with the original tie assertion.
+
+**Data and UX.** Made a private local archive and checked its contents listing. Rehearsed an upgrade with a corrected revision. After migration 0008 all nine historical import-table checksums matched across 30 imports and 13,160 record versions. Alembic found no drift. Automated browser checks covered rule import, dataset creation, reuse, missing-value warnings, comparison, field profiles, incompatible headers, refresh and service restart. Checked desktop at 1280 px and mobile layout at 390 px. The [five-file sequence](runbook.md#monitor-recurring-orders) was exercised through PostgreSQL integration tests. Browser verification used files 1, 4 and 3, leaving 3 in preview. Independent recurring-orders acceptance confirmed template reuse, grouping, #5 versus #2 deterioration, #6 versus #5 recovery, distribution warnings, field profiles and the matching-contract acceptance trend of 100%, 100%, 60%, 100%.
+
+**Local timings.** Alternated four independent and four linked 1,000-row CSV imports with three fields in an isolated PostgreSQL schema. Local TestClient medians in ms, excluding network and worker queue wait, are below. Processing includes rule save, start, direct worker execution and status read. Five history reads over four linked imports took 12.58 ms median. Five two-import comparisons took 49.23 ms median. Small samples, different cache states and scheduling noise preclude a speedup claim.
+
+| Upload mode | Upload | Processing |
+|---|---:|---:|
+| Independent | 37.63 | 282.71 |
+| Linked | 30.85 | 253.18 |
+
+**Final review.** A drop from 90 rows to 63 missed the inclusive 30% threshold because 0.7 × 90 rounded down in binary floating point. Integer comparisons and exact ratios now cover volume, rates and category distance. Tests include exact thresholds and near misses. Portable uploads reject impossible outcomes and missing counts. A download test verifies the explicit R1 counter allowlist excludes raw records and later revisions. Template preview requests validate the name and version together. Profiles distinguish exactly 512 from a capped count above 512.
+
+**Final verification.** All 185 backend and 56 frontend cases passed (241 total), including PostgreSQL integration, concurrent retry, retention, cross-workspace and revision checks. Strict TypeScript, production build, source mirror, offline dependency checks and Compose validation passed. No new service, dependency or automatic deletion process was added.
+
+**Interview takeaway.** A processing digest identifies the exact frozen configuration. A comparison digest answers whether the validation and identity rules mean the same thing. The regression tests compare manual and template configurations, exercise reordered composite keys and verify that different ranges, non-key Required flags and business keys still prevent statistical comparisons.
+
+A percentage-point difference measures an absolute change in rate. A relative change divides that difference by the earlier rate and is undefined at zero. Separating source quality from repair outcomes and comparing equivalent rules are prerequisites for interpreting either.
+
+**Version 2 Phase 4 UX backlog.** Compact and group related warnings. Distinguish deterioration, recovery and neutral shifts when supported by the evidence. Improve visual hierarchy and trend charts, explain incompatible contracts more clearly and use singular or plural category labels as appropriate.
+
 ## Milestones 11–12 · Local release preparation
 
 [Operations](operations.md) · [Stage measurements](performance.md) · [Alert review](evaluation.md#phase-4-review-burden) · [Rehearsal](runbook.md#explore-advisory-analysis)

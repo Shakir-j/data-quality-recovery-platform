@@ -26,7 +26,7 @@ The named volume is retained. Ctrl+C in the foreground runner stops the web serv
 
 ### Upgrading an existing workspace
 
-Stop the old launcher before upgrading. Keep the named database volume and its matching private `db.env`. The current launcher publishes PostgreSQL only on `127.0.0.1:45432` and runs migrations through [0007_retention](../backend/migrations/versions/0007_retention.py) before starting the API and worker. Compose may recreate the database container to apply the port change. The retention migration adds an index and a scoped delete guard. Upgrading never runs cleanup. For populated databases, back up the volume before migration and verify readiness afterward.
+Stop the old launcher before upgrading. Keep the named database volume and its matching private `db.env`. The current launcher publishes PostgreSQL only on `127.0.0.1:45432` and runs migrations through [0008_monitoring](../backend/migrations/versions/0008_monitoring.py) before starting the API and worker. Compose may recreate the database container to apply the port change. The monitoring migration adds three empty tables. Upgrading never runs cleanup. For populated databases, back up the volume before migration and verify readiness afterward.
 
 On a fresh machine, follow the [setup steps](#reproduce-in-a-fresh-location). The launcher generates its own database password for a new volume. No credentials or private files from another installation are required.
 
@@ -276,4 +276,18 @@ npm.cmd ci --prefix $web --ignore-scripts --engine-strict --strict-peer-deps --n
 if ($LASTEXITCODE) { throw 'Frontend setup failed' }
 ```
 
-Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0007_retention`, synchronize frontend sources and start the services. Follow [the JSON and correction demo](#try-json-and-corrections) to check the complete workflow.
+Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0008_monitoring`, synchronize frontend sources and start the services. Follow [the JSON and correction demo](#try-json-and-corrections) to check the complete workflow.
+
+## Monitor recurring orders
+
+Use the synthetic files in [data/samples](../data/samples/). Allow five import slots in one workspace. Open **Rule templates** and import [monitor-rules.json](../data/samples/monitor-rules.json). Under **Datasets**, create **Daily orders**. For each CSV below, choose **Add import → Choose file → Upload & preview**. Use **Use a rule template → Orders · v1 → Apply rules to draft** for files 1, 2, 4 and 5. Check that only `order_id` is the business key. **Save & review schema**, confirm, wait for completion and choose **View dataset history**.
+
+| File | Expected evidence |
+|---|---|
+| [1 · Baseline](../data/samples/monitor-1-baseline.csv) | 100 accepted. No earlier match. Export this baseline to try portable comparison. |
+| [2 · Healthy](../data/samples/monitor-2-healthy.csv) | 102 accepted. No warnings against 1. |
+| [3 · Schema change](../data/samples/monitor-3-schema.csv) | Missing required region, possible rename to regions, added channel and three incompatible amounts. Copy is blocked. For this demonstration, review the new names manually, set amount to Decimal, keep the other fields as String, then save and confirm. Expect three invalid rows and schema-only comparison with 2. |
+| [4 · Drop](../data/samples/monitor-4-drop.csv) | Explicitly select Orders v1 again. The comparable baseline is 2. Of 60 rows, 36 are accepted, 12 duplicate and 12 invalid. Pass is 80%, acceptance 60% and missing 12/180. Check volume, region mix and amount median. |
+| [5 · Recovery](../data/samples/monitor-5-recovery.csv) | 100 accepted. A distribution shift back from 4 can still trigger a warning. Select 1 as baseline to confirm a return to normal. |
+
+Change **Source trend** and expand **Field profiles**. For a portable comparison choose **Load exported baseline** and supply the file from 1. A later workspace must use the exact same dataset name and contract. To version rules, edit a compatible draft, save and review, select **Save rules as a template**, then explicitly save under the existing name. For an independent copy, expand the version in the library and duplicate it under a new name.
