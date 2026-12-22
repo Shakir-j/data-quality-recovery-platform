@@ -1,0 +1,29 @@
+{
+  "format": "rules-v1",
+  "name": "Orders",
+  "version": 1,
+  "config": {
+    "business_key": [
+      0
+    ],
+    "columns": [
+      {
+        "name": "order_id",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "region",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "amount",
+        "kind": "decimal",
+        "minimum": "0",
+        "required": true
+      }
+    ],
+    "comparisons": []
+  }
+}

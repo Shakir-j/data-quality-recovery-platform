@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from . import json_input
-from .database import analysis
+from .database import analysis, datasets, links
 from .csv_input import (CHUNK, MAX_BYTES, SETTINGS, InvalidCSV, check_name, digest,
                         inspect_csv, settings_digest, spreadsheet_cell)
 from .database import chunks, configs, corrections, findings, imports, jobs, receipts, versions, workspaces
@@ -160,9 +160,10 @@ def replay(db, workspace, key, request_hash):
     return lookup(db, workspace, receipt.import_id)
 
 
-def store(request, data, filename, key, expected, as_json=False):
+def store(request, data, filename, key, expected, as_json=False, dataset_id=None):
     fingerprint = digest(data)
-    request_hash = digest((fingerprint + ":" + filename).encode())
+    scope = f"{dataset_id}:" if dataset_id else ""
+    request_hash = digest((scope + fingerprint + ":" + filename).encode())
     with request.app.state.session() as db:
         owner(request, db, expected=expected)
         if existing := replay(db, expected, key, request_hash):
@@ -180,10 +181,18 @@ def store(request, data, filename, key, expected, as_json=False):
         if count >= MAX_IMPORTS or (size or 0) + len(data) > 16 * 1024 * 1024:
             raise HTTPException(429)
         import_id = uuid4()
+        if dataset_id and not db.scalar(sa.select(datasets.c.id).where(
+                datasets.c.id == dataset_id, datasets.c.workspace_id == workspace)):
+            raise HTTPException(404)
         db.execute(imports.insert().values(
+            # Linked deliveries are ordered at insertion under the workspace lock.
+            # Independent imports keep the original transaction clock and UUID tie-break.
+            created_at=sa.func.clock_timestamp() if dataset_id else sa.func.now(),
             id=import_id, workspace_id=workspace, filename=filename, byte_count=len(data),
             fingerprint=fingerprint, total=total, columns=columns, preview=preview,
             settings=settings, settings_digest=settings_digest(settings)))
+        if dataset_id:
+            db.execute(links.insert().values(workspace_id=workspace, import_id=import_id, dataset_id=dataset_id))
         db.execute(chunks.insert(), [
             dict(workspace_id=workspace, import_id=import_id, sequence=i // CHUNK,
                  payload=data[i:i + CHUNK]) for i in range(0, len(data), CHUNK)])
@@ -196,9 +205,10 @@ def store(request, data, filename, key, expected, as_json=False):
              openapi_extra={"requestBody": {"required": True, "content": {
                  "text/csv": {"schema": {"type": "string", "format": "binary"}}}}})
 async def upload(request: Request, response: Response, filename: str,
-                 idempotency_key: Annotated[UUID, Header()], workspace_id: UUID | None = None) -> Detail:
+                 idempotency_key: Annotated[UUID, Header()], workspace_id: UUID | None = None,
+                 dataset_id: UUID | None = None) -> Detail:
     """Send raw UTF-8 bytes. Retry with the same UUID and filename. A new UUID creates a new draft."""
-    return await receive(request, response, filename, idempotency_key, workspace_id, False)
+    return await receive(request, response, filename, idempotency_key, workspace_id, False, dataset_id)
 
 
 FLAT = {"type": "object", "minProperties": 1, "maxProperties": 64, "additionalProperties": {
@@ -213,16 +223,17 @@ FLAT = {"type": "object", "minProperties": 1, "maxProperties": 64, "additionalPr
                               "batch": {"value": [{"id": "001", "amount": "10.00"},
                                                   {"id": "002", "amount": None}]}}}}}})
 async def upload_json(request: Request, response: Response, idempotency_key: Annotated[UUID, Header()],
-                      filename: str = "records.json", workspace_id: UUID | None = None) -> Detail:
+                      filename: str = "records.json", workspace_id: UUID | None = None,
+                      dataset_id: UUID | None = None) -> Detail:
     """Send one flat object or a bounded array. The first object defines columns in order.
     Use the workspace session cookie, configured Origin and X-DQP-Request: 1 on mutations.
     Retry the original bytes and filename with the same Idempotency-Key. Then PUT /{id}/schema,
     POST /{id}/start with config_digest and poll GET /{id}. See README for an example.
     """
-    return await receive(request, response, filename, idempotency_key, workspace_id, True)
+    return await receive(request, response, filename, idempotency_key, workspace_id, True, dataset_id)
 
 
-async def receive(request, response, filename, idempotency_key, workspace_id, as_json):
+async def receive(request, response, filename, idempotency_key, workspace_id, as_json, dataset_id):
     workspace = await run_in_threadpool(authorize, request, workspace_id)
     check_name(filename, ".json" if as_json else ".csv")
     media = "application/json" if as_json else "text/csv"
@@ -245,7 +256,7 @@ async def receive(request, response, filename, idempotency_key, workspace_id, as
         except TimeoutError:
             raise HTTPException(408) from None
         detail, created = await run_in_threadpool(store, request, bytes(data), filename,
-                                                   idempotency_key, workspace, as_json)
+                                                   idempotency_key, workspace, as_json, dataset_id)
     response.status_code = 201 if created else 200
     return detail
 
@@ -323,6 +334,10 @@ def schema_review(request: Request, import_id: UUID):
         frozen = item.status != "preview"
         result = dict(reconciliation=item.reconciled, config=row.definition if row else None,
                       config_digest=row.config_digest if row else None, frozen=frozen)
+        dataset = db.scalar(sa.select(links.c.dataset_id).where(
+            links.c.import_id == import_id, links.c.workspace_id == workspace))
+        if dataset:
+            result["dataset_id"] = dataset
         if frozen:
             confirmed(row, item)
             return result
@@ -378,6 +393,11 @@ def save_schema(request, import_id, data):
     }}}}}})
 async def configure(request: Request, import_id: UUID):
     """Send JSON with config and config_digest (explicit null on first save). See README."""
+    data = await read_config(request)
+    return await run_in_threadpool(save_schema, request, import_id, data)
+
+
+async def read_config(request):
     await run_in_threadpool(authorize, request, None)
     if not accepts(request, "application/json"):
         raise HTTPException(415, detail="JSON_REQUIRED")
@@ -390,7 +410,7 @@ async def configure(request: Request, import_id: UUID):
                 data.extend(part)
     except TimeoutError:
         raise HTTPException(408) from None
-    return await run_in_threadpool(save_schema, request, import_id, data)
+    return data
 
 
 def accepts(request, media):

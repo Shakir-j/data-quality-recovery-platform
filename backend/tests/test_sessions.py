@@ -75,6 +75,7 @@ def test_migration_readiness_and_repeated_upgrade(settings, isolated):
         assert set(sa.inspect(isolated).get_table_names()) == {
             "alembic_version", "workspaces", "imports", "input_chunks", "idempotency_keys",
             "jobs", "record_versions", "import_configs", "findings", "corrections", "analysis",
+            "datasets", "dataset_imports", "template_versions",
         }
         assert client.get(READY).json() == {"status": "ready"}
 

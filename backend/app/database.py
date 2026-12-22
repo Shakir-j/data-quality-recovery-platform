@@ -2,8 +2,36 @@ import sqlalchemy as sa
 
 from .config import Settings
 
-HEAD = "0007_retention"
+HEAD = "0008_monitoring"
 metadata = sa.MetaData()
+datasets = sa.Table(
+    "datasets", metadata,
+    sa.Column("id", sa.Uuid, primary_key=True),
+    sa.Column("workspace_id", sa.Uuid, sa.ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False),
+    sa.Column("name", sa.String(80), nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.clock_timestamp(), nullable=False),
+    sa.UniqueConstraint("workspace_id", "id"),
+    sa.UniqueConstraint("workspace_id", "name"),
+)
+links = sa.Table(
+    "dataset_imports", metadata,
+    sa.Column("import_id", sa.Uuid, primary_key=True),
+    sa.Column("workspace_id", sa.Uuid, nullable=False),
+    sa.Column("dataset_id", sa.Uuid, nullable=False),
+    sa.ForeignKeyConstraint(["workspace_id", "import_id"], ["imports.workspace_id", "imports.id"], ondelete="CASCADE"),
+    sa.ForeignKeyConstraint(["workspace_id", "dataset_id"], ["datasets.workspace_id", "datasets.id"], ondelete="CASCADE"),
+    sa.Index("ix_dataset_history", "workspace_id", "dataset_id"),
+)
+templates = sa.Table(
+    "template_versions", metadata,
+    sa.Column("workspace_id", sa.Uuid, sa.ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True),
+    sa.Column("name", sa.String(80), primary_key=True),
+    sa.Column("version", sa.Integer, primary_key=True),
+    sa.Column("definition", sa.JSON, nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.clock_timestamp(), nullable=False),
+    sa.CheckConstraint("version > 0", name="positive_template_version"),
+)
+
 workspaces = sa.Table(
     "workspaces", metadata,
     sa.Column("id", sa.Uuid, primary_key=True),

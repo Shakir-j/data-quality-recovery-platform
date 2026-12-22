@@ -1,4 +1,5 @@
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -45,7 +46,16 @@ def test_grace_graph_atomicity_and_repeat(settings, db):
         c.post(path+"/analysis?revision=1").raise_for_status()
         assert analysis.run_once(factory_for(db))
         correct(c, path, proposal(5, 2, "15"))
-        finish(c, db)
+        dataset = c.post("/api/v1/datasets", json={"name": "Retention"}).raise_for_status().json()["id"]
+        c.post("/api/v1/templates", json=dict(format="rules-v1", name="Orders", version=1,
+                                             config=policy(0))).raise_for_status()
+        response = c.post("/api/v1/imports", params=dict(dataset_id=dataset, filename="orders.csv"), content=DEMO,
+                          headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}).raise_for_status()
+        path = "/api/v1/imports/" + response.json()["id"]
+        saved = c.put(path+"/schema", json=dict(config=policy(0), config_digest=None)).raise_for_status()
+        c.post(path+"/start", params=dict(config_digest=saved.json()["config_digest"])).raise_for_status()
+        assert worker.run_once(factory_for(db))
+        assert c.get(path).json()["status"] == "completed"
         db.exec_driver_sql("SET CONSTRAINTS ALL IMMEDIATE")
         assert all(db.scalar(sa.select(sa.func.count()).select_from(t)) for t in metadata.tables.values())
         assert retention.reclaim_one(db) is None
