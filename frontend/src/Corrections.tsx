@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { problemText, request } from './api'
 import { Feedback, useData } from './controls'
+import { Audit, ReviewChanges } from './Repairs'
 
 type Change = {
   ordinal: number; revision: number; before: string[]; after: string[]
@@ -20,14 +21,33 @@ function Comparison({ entry, names }: { entry: Change; names: string[] }) {
   </>
 }
 
-export function CorrectionHistory({ path, names }: { path: string; names: string[] }) {
-  const { data, feedback } = useData<(Change & { approved_at: string })[]>(path)
+type Receipt = {
+  revision: number; approved_at: string; method: string; count: number
+  reverses?: number; reversed_by?: number
+} & Partial<Change>
+
+export function CorrectionHistory({ path, names, base, refresh, revision }: {
+  path: string; names: string[]; base: string; revision: number; refresh: () => void
+}) {
+  const { data, feedback } = useData<Receipt[]>(path)
+  const [expanded, setExpanded] = useState<number>()
   return <section className="card validation-list" id="corrections" tabIndex={-1}>
-    <div className="card-heading"><h2>Correction history</h2></div>
-    {feedback || data?.map(entry => <details className="affected correction" key={entry.revision}>
-      <summary>Revision {entry.revision} · Record {entry.ordinal} · {entry.outcome}</summary>
-      <time dateTime={entry.approved_at}>{new Date(entry.approved_at).toLocaleString()}</time>
-      <Comparison entry={entry} names={names} />
+    <div className="card-heading"><h2>Correction history</h2><span>Open a receipt to review or reverse it</span></div>
+    {feedback || data?.map(entry => <details className="affected correction" key={entry.revision}
+      open={expanded === entry.revision} onToggle={e => {
+        if (e.currentTarget.open) setExpanded(entry.revision)
+        else setExpanded(n => n === entry.revision ? undefined : n)
+      }}>
+      <summary>Revision {entry.revision} · {entry.count > 1 ? entry.count+' records' :
+        'Record '+entry.ordinal+' · '+entry.outcome} · {entry.method}
+        {entry.reverses && ' of R'+entry.reverses}{entry.reversed_by && ' · Reversed in R'+entry.reversed_by}</summary>
+      {expanded === entry.revision && <>
+        <time dateTime={entry.approved_at}>{new Date(entry.approved_at).toLocaleString()}</time>
+        {entry.count > 1 ? <Audit path={base+'/repairs/history/'+entry.revision} names={names} /> :
+          <Comparison entry={entry as Change} names={names} />}
+        {!entry.reverses && !entry.reversed_by && <ReviewChanges base={base} revision={revision}
+          names={names} refresh={refresh} reverse={entry.revision} />}
+      </>}
     </details>)}
   </section>
 }

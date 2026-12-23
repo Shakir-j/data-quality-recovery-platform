@@ -279,7 +279,7 @@ export function ImportView({ id }: { id: string }) {
     </div>
     {error && <Feedback message={error} />}
     {done && item.processor === 'reconciliation-v1' && <nav className="jump" aria-label="Import sections">
-      {['quality','analysis',...(item.rejected ? ['findings'] : []),'records',
+      {['quality',...(item.rejected || item.conflicts ? ['repairs'] : []),'analysis',...(item.rejected ? ['findings'] : []),'records',
         ...((item.revision ?? 1) > 1 ? ['corrections'] : []),'exports'].map(id =>
         <button key={id} className="text-link" onClick={() => {
           const target = document.getElementById(id)

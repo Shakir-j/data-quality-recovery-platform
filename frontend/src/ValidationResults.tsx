@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { problemText, request, type ImportDetail, type Page, type ResultRow } from './api'
 import { Feedback, Pager, pages, useData } from './controls'
 import { Correction, CorrectionHistory } from './Corrections'
+import { Repairs } from './Repairs'
 import { Icon } from './Icon'
 import { Analytics, Distribution } from './Analytics'
 
@@ -64,7 +65,7 @@ function Inspect({ path, n, names, navigate, edit, refresh }: { edit: string; re
     {data.uploaded && <details className="correction"><summary>Uploaded values</summary>
       {names.map((name, i) => <p key={i}>{name} <code>{JSON.stringify(data.uploaded![i])}</code>
         {data.uploaded_types && ' · ' + data.uploaded_types[i]}</p>)}</details>}
-    {data.editable && data.revision && <Correction path={edit} fields={data.fields} names={names}
+    {data.editable && data.revision && data.revision < 101 && <Correction path={edit} fields={data.fields} names={names}
       ordinal={n} revision={data.revision} refresh={refresh} />}
     {data.editable === false && <p className="support">{data.outcome === 'invalid'
       ? 'Uneven fields cannot be mapped safely. Repair the source and reimport.'
@@ -180,7 +181,7 @@ export function ValidationResults({ item, refresh = () => window.location.reload
   return <>
     <section className="card profile" id="quality" tabIndex={-1}>
       <h2>{reconciled ? 'Reconciliation summary' : 'Validation summary'}</h2>
-      {reconciled && item.revision && <p role="status">Revision {item.revision} · Inspect an invalid or conflicting record to propose a correction.</p>}
+      {reconciled && item.revision && <p role="status">Revision {item.revision} · {item.revision >= 101 ? 'Approval limit reached.' : 'Inspect an invalid or conflicting record to propose a correction.'}</p>}
       {reconciled && <div className="outcomes">{[
         ['Accepted', data.accepted, data.accepted_percent], ['Duplicates', data.duplicate, data.duplicate_percent],
         ['Conflicts', data.conflict, data.conflict_percent], ['Invalid', data.invalid, data.invalid_percent],
@@ -205,8 +206,13 @@ export function ValidationResults({ item, refresh = () => window.location.reload
       <Downloads reconciled={reconciled} path={path} id={item.id} />
     </section>
     {reconciled && item.revision && item.processor === 'reconciliation-v1' &&
-      <Analytics base={base} revision={item.revision} names={item.columns} accepted={data.accepted!} />}
-    {item.revision && item.revision > 1 && <CorrectionHistory names={item.columns} path={path('/corrections')} />}
+      <>
+        <Repairs base={base} revision={item.revision} names={item.columns} refresh={refresh}
+          unresolved={data.invalid + (data.conflict ?? 0)} />
+        <Analytics base={base} revision={item.revision} names={item.columns} accepted={data.accepted!} />
+      </>}
+    {item.revision && item.revision > 1 && <CorrectionHistory base={base} revision={item.revision}
+      refresh={refresh} names={item.columns} path={path('/corrections')} />}
     {data.invalid ? <Findings stats={data} names={item.columns} path={path} /> :
       <p className="notice">No findings. All records passed the confirmed rules.</p>}
     <Records reconciled={reconciled} path={path} names={item.columns} edit={base + '/corrections'} refresh={refresh} />

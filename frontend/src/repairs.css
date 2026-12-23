@@ -1,0 +1,19 @@
+.repair-page { padding: 18px clamp(14px, 3vw, 26px); font-size: 14px; line-height: 1.55; }
+.repair-page, .review-actions, .repair-changes { min-width: 0; overflow-wrap: anywhere; }
+.repair-page p, .review-actions p { margin: 5px 0 10px; }
+.repair-group { border-top: 1px solid var(--line); padding: 17px 0; }
+.repair-heading, .repair-options > div { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; justify-content: space-between; }
+.repair-page h3, .review-summary h3 { font-size: 16px; margin: 0; }
+.repair-group summary { cursor: pointer; color: var(--teal); font-weight: 600; padding: 6px 0; }
+.repair-group code, .repair-changes code { color: var(--teal); white-space: pre-wrap; }
+.repair-options, .repair-changes { overflow-y: auto; max-height: min(48vh, 390px); overscroll-behavior: contain; }
+.repair-options > div, .repair-changes li { padding: 10px 6px; border-top: 1px solid var(--line); }
+.repair-options input { accent-color: var(--teal); }
+.repair-options label:has(textarea) { width: 100%; }
+.repair-options textarea { display: block; margin-top: 4px; width: min(100%, 36rem); font: inherit; padding: 7px; border: 1px solid #98aebc; border-radius: 5px; }
+.review-summary { background: #f1f7f8; border-radius: 8px; padding: 14px; }
+.review-summary dl { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 14px 0; }
+.review-summary dt { text-transform: capitalize; color: var(--muted); }
+.review-summary dd { margin: 0; font-weight: 650; }
+.repair-changes { background: white; margin: 12px 0; list-style: none; padding: 0 6px; }
+.review-actions .button, .repair-heading .button { white-space: normal; }
