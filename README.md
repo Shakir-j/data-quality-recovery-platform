@@ -31,6 +31,12 @@ Create a named dataset to track separate CSV or JSON imports. Save reviewed rule
 
 Try the [five-file orders walkthrough](docs/runbook.md#monitor-recurring-orders) or read the [metric definitions and thresholds](docs/design.md#version-2-monitoring). Export templates and source baselines before the temporary workspace expires. Keep downloaded files private.
 
+## Version 2 · Evaluate repair suggestions
+
+Open **Benchmark evidence** on the dashboard to compare rule-based repairs, missing-category predictions and alert workloads. On 2,475 masked public labels, Extra Trees offered 1,526 replacements. Six were wrong. [Try the 24-row demonstration](docs/runbook.md#review-a-missing-variety) to inspect the evidence, approve one suggestion and reverse it. Predictions are restricted to that public example. Other imports retain the existing rules.
+
+[Methods, measurements and reproduction](docs/transfer.md) · [Aggregate results](frontend/src/benchmark.json). The sample adapts Köklü and Özkan's [UCI Dry Bean data](https://doi.org/10.24432/C50S4B) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It selects six measurements, renames fields and hides the variety.
+
 ## How it works
 
 ```mermaid

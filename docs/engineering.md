@@ -23,6 +23,21 @@ All 12 development milestones are complete and approved for publication. The loc
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
 
+## Version 2 · Phase 3 · Evaluating decisions under review limits
+
+Implemented locally for independent review. [Methods and results](transfer.md) preserve the earlier benchmark and separate controlled damage, unlabelled observations and simulated clean controls. The dashboard reads the same aggregate JSON as the report. Replaying the frozen evaluation reproduced all non-timing metrics. No new dependency or migration.
+
+- **Partial repairs.** A correct first edit can leave another error on the same row. Track exact cell repairs and fully restored rows separately. Check missing labels independently of spelling mistakes.
+- **Selection bias.** Very high precision can hide whole categories with no recommendations. Require class support, coverage and a precision lower bound. The tree suggested six wrong answers even within this narrow domain. Keep human approval and decline unsupported uploads.
+- **Explanation integrity.** Identical proposed labels may have different runner-up evidence. Include the evidence in grouping and regenerate the proposal during approval. Preserve reversal when the demo archive is absent. Avoid passing user data to offline experiments.
+- **Alert workload.** The adjusted forest missed the predeclared improvement threshold. Keep contextual IQR and show observed reference counts. A rare legitimate peak can trigger an alert even when every input is correct. Equal review budgets expose that cost.
+
+**Local verification.** 218 backend tests including PostgreSQL integration and 63 frontend tests passed. Strict TypeScript, production build, dependency checks, Compose and Alembic checks passed at `0009_repairs`. Automated browser review at 1280 and 390 pixels covered the dashboard and demo. Approving #3 changed 24 invalid to 1 accepted and 23 invalid. Reversing restored 24 invalid. Live order analysis showed 50 reference observations for record #10. Checksums across 12 historical tables matched outside the new demonstration workspace. The reviewer confirmed the ML suggestions and benchmark dashboard. A subsequent read-only check found two imports matching the public sample fingerprint. In each, R2 approved DERMASON for #3 using `bean-trees-v1`. R3 reversed R2 and restored the R1 fields and all 24 invalid outcomes.
+
+**Final review.** Verified both archive hashes, the six feature names, partition separation by vector and silhouette group, the generated fixture and equality of the dashboard snapshot with the offline result. Recalculated precision, coverage, Wilson bounds, alert counts, F1 and precision at the fixed review budget from stored counts. The 281-test result applies to unchanged implementation files. No model refit or test-set tuning.
+
+**Phase 4 visualization backlog.** Pair precision and coverage with the number of suggestions and abstentions. Show discoveries at the same review budget alongside alert counts on untouched data. Keep live and offline populations visually distinct. Retain readable tables on narrow screens and label unverified natural alerts separately from known synthetic false positives.
+
 ## Version 2 · Phase 2 · Reviewed repairs
 
 **Integrated verification.** 206 backend tests including PostgreSQL and 61 frontend tests passed. Strict TypeScript, the production build, source synchronization, offline dependency checks and Alembic consistency passed. The 200-row boundary test approved a full page, refused a 201-row request and rejected the old token on the next page. A separate UI check covers exhausted history. No new runtime dependencies.

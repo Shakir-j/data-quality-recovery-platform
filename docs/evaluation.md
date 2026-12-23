@@ -1,5 +1,7 @@
 # Advisory analysis evaluation
 
+This page preserves the original orders and bike experiments. See [Version 2 cross-domain evaluation](transfer.md) for fresh held-out comparisons, independent review budgets and masked categorical repairs. The original global bike F1 is .1967. The .2792 value in that row is average precision.
+
 ## Reproduce
 
 Run from the repository root after the [local setup](runbook.md#reproduce-in-a-fresh-location). The [script](../backend/evaluate_analysis.py) reuses the private Python environment and caches a checksum-verified archive outside Git. No GPU or web service is needed for scoring.

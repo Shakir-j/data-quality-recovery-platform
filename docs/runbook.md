@@ -72,6 +72,16 @@ Use a fresh import for this exercise. All files are synthetic.
 
 Alternatively, approving all 129 suggestions together on a fresh import gives 127 accepted, two duplicates, one conflict and three invalid with three findings. #13 matches #12 within the same approval. Whole-group reversal can safely remove both together.
 
+## Review a missing variety
+
+For the optional public demo, prepare the [verified Dry Bean cache](transfer.md#reproduce-on-windows) once before starting the development API. If already running without the cache, wait for active work to finish, run `python dev.py stop` and then `python dev.py start`. Ordinary repairs and **Benchmark evidence** work without the archive.
+
+1. Under **Rule templates**, use **Import template JSON** with [bean-rules.json](../data/samples/bean-rules.json) once per workspace. Reuse **Dry Bean · v1** afterwards.
+2. Choose **New import**, CSV and [bean-demo.csv](../data/samples/bean-demo.csv). Use **Upload & preview**, **Use a rule template**, **Dry Bean · v1**, **Apply rules to draft**, **Save & review schema**, then **Confirm & start processing**. All 24 rows lack a required variety.
+3. Open **Repairs** and **Review repair suggestions**. Expect 12 suggestions and 12 manual cases. If no ML suggestions appear, check the cache and use the original file and exact rules. Avoid spreadsheet resaves.
+4. Expand **Inspect or edit from #3**, select only #3 and check DERMASON with SIRA as the alternative. For this demonstration, use **Preview selected (1)** and approve. R2 has 1 accepted and 23 invalid records. Use **Preview reversal** for R2 and **Confirm reversal**. R3 has 24 invalid records again.
+5. On the dashboard, expand **Benchmark evidence** and change **Benchmark dataset**. The displayed populations come from offline experiments and do not change when you approve a repair.
+
 ## Try JSON and corrections
 
 1. Select **New import → JSON**. Upload [corrections-demo.json](../data/samples/corrections-demo.json) or paste its contents. The [CSV equivalent](../data/samples/corrections-demo.csv) uses a blank customer for JSON null. Set all fields required, `order_id` and `customer` to String, `amount` to Decimal with exclusive minimum 0, and only `order_id` as the key. Save, review and confirm.
