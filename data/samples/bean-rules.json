@@ -1,0 +1,66 @@
+{
+  "format": "rules-v1",
+  "name": "Dry Bean",
+  "version": 1,
+  "config": {
+    "business_key": [],
+    "columns": [
+      {
+        "name": "variety",
+        "kind": "string",
+        "required": true,
+        "allowed": [
+          "SEKER",
+          "BARBUNYA",
+          "BOMBAY",
+          "CALI",
+          "HOROZ",
+          "SIRA",
+          "DERMASON"
+        ]
+      },
+      {
+        "name": "area",
+        "kind": "integer",
+        "required": true,
+        "minimum": "0",
+        "exclude_min": true
+      },
+      {
+        "name": "perimeter",
+        "kind": "decimal",
+        "required": true,
+        "minimum": "0",
+        "exclude_min": true
+      },
+      {
+        "name": "major_axis",
+        "kind": "decimal",
+        "required": true,
+        "minimum": "0",
+        "exclude_min": true
+      },
+      {
+        "name": "minor_axis",
+        "kind": "decimal",
+        "required": true,
+        "minimum": "0",
+        "exclude_min": true
+      },
+      {
+        "name": "extent",
+        "kind": "decimal",
+        "required": true,
+        "minimum": "0",
+        "exclude_min": true
+      },
+      {
+        "name": "solidity",
+        "kind": "decimal",
+        "required": true,
+        "minimum": "0",
+        "exclude_min": true
+      }
+    ]
+  }
+}

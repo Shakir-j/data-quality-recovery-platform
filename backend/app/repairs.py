@@ -59,7 +59,7 @@ def recommendations(request: Request, import_id: UUID, revision: int = Query(ge=
         unresolved = query.where(versions.c.outcome.in_(("invalid", "conflict")))
         page = db.execute(unresolved.offset(offset).limit(LIMIT)).mappings().all()
     return dict(revision=revision, total=item.rejected+item.conflicts, limit=LIMIT,
-                items=[proposal(item, row, validator) for row in page])
+                items=[proposal(item, row, validator, request.app.state.bean_demo) for row in page])
 
 
 def members(receipt):
@@ -97,10 +97,10 @@ def reversal(db, workspace, item, query, revision):
     return stored_rows(db, workspace, item.id, starts)
 
 
-def replacement(old, item, validator, edit):
+def replacement(old, item, validator, edit, demo):
     if old.outcome != "invalid" or len(old.fields) != len(item.columns):
         fail(f"Record #{old.ordinal} is not eligible. Review the selection again.")
-    expected = proposal(item, old, validator)
+    expected = proposal(item, old, validator, demo)
     if expected.get("token") != edit.token or expected["column"] != edit.column:
         fail(f"The recommendation for #{old.ordinal} has changed. Reload the import.")
     fields = old.fields.copy()
@@ -127,7 +127,7 @@ def delta(old, row, method):
                          enumerate(zip(old.fields, row["fields"], strict=True)) if a != b])
 
 
-def plan(db, workspace, item, query, validator, selection):
+def plan(db, workspace, item, query, validator, selection, demo):
     if item.revision >= 101:
         fail("No remaining history capacity. Each approval or reversal uses one revision.")
     source = selection.reverse
@@ -145,7 +145,7 @@ def plan(db, workspace, item, query, validator, selection):
             prior = restore[v.ordinal]
             fields, types, method = prior.fields, prior.value_types, "reversal"
         else:
-            fields, types, method = replacement(v, item, validator, edits[v.ordinal])
+            fields, types, method = replacement(v, item, validator, edits[v.ordinal], demo)
         manifest[str(v.ordinal)] = [v.valid_from, method]
         row = dict(workspace_id=workspace, import_id=item.id, ordinal=v.ordinal,
                    valid_from=item.revision+1, fields=fields, empty_cells=fields.count(""))
@@ -176,7 +176,7 @@ def plan(db, workspace, item, query, validator, selection):
 
 def review(request, ident, selection):
     with request.app.state.session() as db:
-        return plan(db, *load(request, db, ident, selection.revision), selection)[0]
+        return plan(db, *load(request, db, ident, selection.revision), selection, request.app.state.bean_demo)[0]
 
 
 def approve(request, ident, approval, key):
@@ -190,7 +190,8 @@ def approve(request, ident, approval, key):
                 fail("Approval key already used for another operation.")
             return dict(revision=receipt.revision, count=len(members(receipt)), reverses=receipt.reverses)
         _, item, query, validator = load(request, db, ident, approval.revision)
-        view, manifest, rows, issues, updates = plan(db, workspace, item, query, validator, approval)
+        view, manifest, rows, issues, updates = plan(
+            db, workspace, item, query, validator, approval, request.app.state.bean_demo)
         if approval.preview_digest != view["preview_digest"]:
             fail("The reviewed preview differs. Preview again before approving.")
         first = rows[0]["ordinal"]

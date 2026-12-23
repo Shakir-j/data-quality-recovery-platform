@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import logging
+import os
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -69,6 +70,10 @@ def create_app(settings: Settings, *, test_connection=None):
         engine = None if test_connection is not None else make_engine(settings)
         app.state.uploads = asyncio.Semaphore(2)
         app.state.exports = asyncio.Semaphore(2)
+        app.state.bean_demo = None
+        if engine is not None and not settings.production and os.getenv("DQP_BEAN_ARCHIVE"):
+            from .bean_demo import initialize
+            app.state.bean_demo = initialize(os.environ["DQP_BEAN_ARCHIVE"])
         app.state.session = sessionmaker(
             bind=engine if engine is not None else test_connection,
             join_transaction_mode="create_savepoint",

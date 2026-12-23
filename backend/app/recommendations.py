@@ -137,8 +137,10 @@ def suggest(validator, fields):
     return {"reason": why, "rule": errors[0]}
 
 
-def proposal(item, row, validator):
+def proposal(item, row, validator, demo=None):
     result = suggest(validator, row.fields)
+    if demo is not None and "method" not in result and row.outcome == "invalid":
+        result = demo.suggest(item, row, validator) or result
     if "method" in result:
         result["token"] = settings_digest([str(row.workspace_id), str(item.id), item.config_digest,
                                             item.revision, row.ordinal, row.valid_from, result])

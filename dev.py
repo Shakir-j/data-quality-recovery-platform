@@ -109,10 +109,14 @@ def serve():
     try:
         children.append(start_worker())
         restarts = 0
+        api_env = backend_env()
+        beans = DEPS / "bench-v2" / "beans.zip"
+        if beans.is_file():
+            api_env["DQP_BEAN_ARCHIVE"] = str(beans)
         children.append(subprocess.Popen(
             [PYTHON, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
              "--port", "8000", "--no-access-log", "--no-proxy-headers"],
-            cwd=BACKEND, env=backend_env()))
+            cwd=BACKEND, env=api_env))
         children.append(subprocess.Popen(
             ["node", WEB / "node_modules/vite/bin/vite.js"], cwd=WEB, env=BASE))
         while all(proc.poll() is None for proc in children[1:]):

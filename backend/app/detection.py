@@ -132,6 +132,7 @@ def analyse(schema, rows):
     support = "context" if context else "iqr"
     grouped = (groups, groups) if context else ()
     contextual = quartiles(x, x, *grouped)
+    support_counts = {None: np.isfinite(x).sum(axis=0)}
     for method in ("iqr", "context", "forest"):
         if method == "context" and not context:
             continue
@@ -153,8 +154,11 @@ def analyse(schema, rows):
             j = int(np.where(np.isfinite(x[r]), evidence[r], -1).argmax())
             span = high[r,j]-low[r,j]
             value = rows[r].fields[indices[j]]
+            group = groups[r] if local[r,j] else None
+            if group not in support_counts:
+                support_counts[group] = np.isfinite(x[groups == group]).sum(axis=0)
             examples.append(dict(ordinal=rows[r].ordinal, score=float(scores[r]), field=names[j],
-                                 value=value, group=groups[r] if local[r,j] else None,
+                                 value=value, group=group, reference_n=int(support_counts[group][j]),
                                  lower=float(low[r,j]-CUTOFF[stat]*span),
                                  upper=float(high[r,j]+CUTOFF[stat]*span),
                                  deviation=float(evidence[r,j])))

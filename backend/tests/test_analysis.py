@@ -36,6 +36,8 @@ def test_features_and_repeatability():
     assert a == detection.analyse(schema, rows)
     assert a["features"] == ["amount","units"] and a["context"] == "market"
     assert a["methods"]["iqr"]["examples"][0]["value"] == "900000000000000000.01"
+    assert a["methods"]["iqr"]["examples"][0]["reference_n"] == 80
+    assert a["methods"]["context"]["examples"][0]["reference_n"] == 40
     assert "forest" in a["methods"] and sum(a["methods"]["forest"]["bands"]) == 80
     for r in rows:
         r.fields[4:6] = ["1","1"]
@@ -68,6 +70,7 @@ def test_csv_json_report_and_scope(settings, db):
             assert c.get(p+"/export?kind=reconciliation").content == original
             reports.append(report)
         assert reports[0] == reports[1]
+        assert reports[0]["methods"]["iqr"]["examples"][0]["reference_n"] == 61
         # Transaction timestamps tie in this fixture. History breaks ties by UUID.
         def flags():
             return {URL+"/"+row["id"]: (row["revision"], row["flagged"])
