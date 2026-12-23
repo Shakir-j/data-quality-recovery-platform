@@ -26,7 +26,7 @@ The named volume is retained. Ctrl+C in the foreground runner stops the web serv
 
 ### Upgrading an existing workspace
 
-Stop the old launcher before upgrading. Keep the named database volume and its matching private `db.env`. The current launcher publishes PostgreSQL only on `127.0.0.1:45432` and runs migrations through [0008_monitoring](../backend/migrations/versions/0008_monitoring.py) before starting the API and worker. Compose may recreate the database container to apply the port change. The monitoring migration adds three empty tables. Upgrading never runs cleanup. For populated databases, back up the volume before migration and verify readiness afterward.
+Stop the old launcher before upgrading. Keep the named database volume and its matching private `db.env`. The current launcher publishes PostgreSQL only on `127.0.0.1:45432` and runs migrations through [0009_repairs](../backend/migrations/versions/0009_repairs.py) before starting the API and worker. Compose may recreate the database container to apply the port change. The monitoring migration adds three empty tables. Upgrading never runs cleanup. For populated databases, back up the volume before migration and verify readiness afterward.
 
 On a fresh machine, follow the [setup steps](#reproduce-in-a-fresh-location). The launcher generates its own database password for a new volume. No credentials or private files from another installation are required.
 
@@ -59,6 +59,19 @@ A **required field** must contain a value. A **business key** determines which r
 
 [Focused test fixtures](../backend/tests/test_reconciliation.py) cover composite boundaries, missing components, multiple issues, forced hash collisions and matches across processing groups.
 
+## Review and reverse repairs
+
+Use a fresh import for this exercise. All files are synthetic.
+
+1. Open **Rule templates → Import template JSON**. Choose [repair-rules.json](../data/samples/repair-rules.json) once per workspace.
+2. In **New import**, choose [repair-orders.csv](../data/samples/repair-orders.csv) and **Upload & preview**. Under **Use a rule template**, select **Order repairs · v1**, then **Apply rules to draft**. Keep the rules as supplied. Only `order_id` is a business key. Check the city vocabulary, positive decimal, year-first date and region equality. Save, review and confirm processing.
+3. R1 has 133 rows, one accepted and 132 invalid with 132 findings. **Repairs → Review repair suggestions** shows 129 suggestions and three manual cases. #9 has two competing cities, #10 lacks an amount and #11 has an ambiguous separator. Check #4–8 for case, spaces, decimal precision, date and trusted equality. No rows start selected.
+4. Expand the spelling group starting at #2. Select only #2 and #3. Preview a duplicate and a conflict against #1. Discard the preview and deselect both. Editing a replacement requires a new preview. Dismissing a suggestion skips it locally. Use **Records & corrections** for manual edits.
+5. **Select group (120)** for `chennai` → `Chennai`, preview and approve. R2 has 121 accepted, 12 invalid and 12 findings. Expand R2 in **Correction history**, preview reversal and confirm. Reload. R3 restores the R1 totals and both receipts remain visible.
+6. Approve #12 alone (spelling group starting at #2). Then approve #13 alone (date group starting at #7). R5 has two accepted, one duplicate, 130 invalid and 130 findings. Previewing reversal of R4 must be blocked because #13 references #12. If you approved #13 first, #12 references #13 instead. Either way, reverse R5 first to release the reference.
+
+Alternatively, approving all 129 suggestions together on a fresh import gives 127 accepted, two duplicates, one conflict and three invalid with three findings. #13 matches #12 within the same approval. Whole-group reversal can safely remove both together.
+
 ## Try JSON and corrections
 
 1. Select **New import → JSON**. Upload [corrections-demo.json](../data/samples/corrections-demo.json) or paste its contents. The [CSV equivalent](../data/samples/corrections-demo.csv) uses a blank customer for JSON null. Set all fields required, `order_id` and `customer` to String, `amount` to Decimal with exclusive minimum 0, and only `order_id` as the key. Save, review and confirm.
@@ -71,7 +84,7 @@ A **required field** must contain a value. A **business key** determines which r
 | 3 | #1 amount → `10.0` matches #2 | 4 | 2 | 1 | 0 | 0 |
 | 4 | #4 order_id → `0005` | 5 | 2 | 0 | 0 | 0 |
 
-Reload and check **Correction history** and **Uploaded values** on #5. Its original customer is still null. Both duplicates point to #2. Only invalid or conflicting rows with a reliable field mapping can change. An approval can leave a row invalid. Accepted rows and duplicates stay protected. Each import allows 100 single-record approvals.
+Reload and check **Correction history** and **Uploaded values** on #5. Its original customer is still null. Both duplicates point to #2. Only invalid or conflicting rows with a reliable field mapping can change. An approval can leave a row invalid. Accepted rows and duplicates stay protected. Each import allows 100 approvals including batches and reversals.
 
 ## Reproduce the validation demo
 
@@ -159,7 +172,11 @@ The browser supplies the displayed `workspace_id` on history, upload and session
 | GET `/{id}/export` | Use `kind` of `accepted` (default), `duplicate`, `conflict`, `invalid`, `findings` or `reconciliation`. Earlier validation supports `valid` (default), `invalid` and `findings`. Omit kind for historical structural CSV. |
 | POST `/{id}/corrections/preview` | Send `{"revision":1,"ordinal":5,"changes":[{"column":1,"value":"C"}]}` for the seven-row example. Review the returned fields, issues, outcome and reference. |
 | POST `/{id}/corrections/approve` | After approval, send the same proposal with its returned `preview_digest` and a fresh UUID `Idempotency-Key` header. Retry an uncertain submission unchanged with that key. Reload and preview again after a stale revision error. |
-| GET `/{id}/corrections` | Approved edits newest first, including timestamps, before and after fields and outcomes. |
+| GET `/{id}/corrections` | Receipts newest first with timestamp, count, origin and reversal links. Single edits include before and after fields. |
+| GET `/{id}/repairs?revision=1&offset=0` | Next 200 unresolved rows with evidence or a reason to investigate. |
+| POST `/{id}/repairs/preview` | Send current revision and `edits` with ordinal, column, token and proposed text value per record. For reversal send e.g. `{"revision":2,"reverse":2}` instead. |
+| POST `/{id}/repairs/approve` | Same body plus preview_digest and a new Idempotency-Key header, as for manual approvals. Retry unchanged. |
+| GET `/{id}/repairs/history/{revision}` | Changes, outcomes and match references for every member of one receipt. |
 | POST `/{id}/analysis?revision=N` | Queue advisory analysis once for the current completed revision. Repeated submissions return the existing state. Only a failed run can restart, with `&retry_generation=G` matching its generation. |
 | GET `/{id}/analysis?revision=N` | Poll the requested revision for status and generation. Completed runs include a report or an insufficient-data explanation. Corrections cancel unfinished older runs. |
 
@@ -276,7 +293,7 @@ npm.cmd ci --prefix $web --ignore-scripts --engine-strict --strict-peer-deps --n
 if ($LASTEXITCODE) { throw 'Frontend setup failed' }
 ```
 
-Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0008_monitoring`, synchronize frontend sources and start the services. Follow [the JSON and correction demo](#try-json-and-corrections) to check the complete workflow.
+Use [uv locked sync](https://docs.astral.sh/uv/concepts/projects/sync/) and npm ci to consume the reviewed dependency versions. The initial setup requires network access for packages and the official `postgres:18` image. Run `python dev.py start` to provision the database, apply migrations through `0009_repairs`, synchronize frontend sources and start the services. Follow [the JSON and correction demo](#try-json-and-corrections) to check the complete workflow.
 
 ## Monitor recurring orders
 

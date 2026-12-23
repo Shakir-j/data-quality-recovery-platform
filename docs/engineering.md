@@ -23,6 +23,26 @@ All 12 development milestones are complete and approved for publication. The loc
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
 
+## Version 2 · Phase 2 · Reviewed repairs
+
+**Integrated verification.** 206 backend tests including PostgreSQL and 61 frontend tests passed. Strict TypeScript, the production build, source synchronization, offline dependency checks and Alembic consistency passed. The 200-row boundary test approved a full page, refused a 201-row request and rejected the old token on the next page. A separate UI check covers exhausted history. No new runtime dependencies.
+
+**Decision.** Use [contract evidence](design.md#explainable-repairs-and-reversal) and abstain when multiple spellings fit or financial values are unknown. The [demo](runbook.md#review-and-reverse-repairs) has 129 suggestions and three manual cases. This is fixture coverage, not a recommendation accuracy estimate. Source values and historical exports remain available for the lifetime of the workspace.
+
+**Lessons from reconciliation.** Two rows repaired separately can both appear eligible for acceptance. In one approval, the second can duplicate the first. Preview and approval now share an ordinal-ordered map of accepted keys. A second hazard is that the index retains historical acceptances after reversal. Selecting only effective versions prevents a retired anchor from attracting new duplicates. An active external reference blocks reversal even if the original change looks harmless. Tests cover both cases, a repeated request after reversal, simultaneous approvals and rollback at publication.
+
+**Measured locally.** One timed run of `test_measured_order_group` used the in-process API test client and committed transactions in an isolated PostgreSQL schema. For 133 synthetic rows, retrieving recommendations and selecting 120 took 24.3 ms. Preview took 39.5 ms, approval 61.3 ms, reversal preview 39.2 ms and reversal approval 81.0 ms. These observations support the small synchronous workflow. They give no production latency guarantee.
+
+**Preservation.** Before 0009, verified the private archive listing and streamed the entire SQL output without executing it. Immediately after migration, counts and checksums across all 12 non-session tables matched on pre-existing columns, including 39 imports, 13,842 versions and seven receipts. The upgrade test reads a pre-monitoring corrected export after migration. Automatic cleanup remains disabled.
+
+**Automated browser review.** At 1280 px, imported the template and CSV, previewed the duplicate and conflict without committing them, and approved 120 category changes. At 390 px, inspected the batch and reversed it. Reload confirmed R3 restored the original totals. After separate approvals of #12 and #13, R4 reversal was refused because #13 was dependent.
+
+**Independent acceptance.** The user verified the suggestions, duplicate and conflict previews, 120-row approval and reversal. In this run #13 was accepted in R4 and #12 became its duplicate in R5. Reversal of R4 was blocked. Both orders are correct because admission revision takes precedence over record number. Within one batch, the lower ordinal wins.
+
+**Final review.** A spacing-only proposal for an integer such as ` -100.000 ` still failed integer validation. Check the stripped value for a zero-only fractional part first, preserving the sign and applying the full contract. Regression cases cover padded integers, significant leading zeros, nonzero fractions, range limits and decimal precision.
+
+The focused rerun passed 24 cases, including both dependency directions, transaction rollback, concurrent submissions, workspace expiry, retention and upgrade from an earlier corrected import. This adds two cases to the previous 267-test baseline. The earlier frontend build and timing results remain applicable.
+
 ## Version 2 · Phase 1 · Data observability
 
 **Acceptance fix · mandatory keys.** A manually selected key and an Orders v1 key both reject blank IDs, but their standalone Required flags can differ. Comparing those flags directly blocked valid comparisons. Monitoring now normalizes mandatory key fields after remapping columns, without editing the frozen schema or processing digest. The editor explains what happens when a key is removed. A membership-only change is reported under Identity. Non-key Required changes still block quality comparisons. Re-export older portable baselines from the dataset if their digest used an implicitly required key.

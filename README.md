@@ -1,6 +1,6 @@
 # AI-Powered Data Quality and Recovery Platform
 
-An order can pass every validation rule and still duplicate a previous order. This application helps an analyst find those differences, investigate unusual values, approve individual repairs and export a consistent result even after worker interruptions.
+An order can pass every validation rule and still duplicate a previous order. This application helps an analyst find those differences, investigate unusual values, review suggestions, approve individual or grouped repairs and export a consistent result even after worker interruptions.
 
 **All 12 development milestones are complete and approved.** The application runs locally on Windows without a paid API or GPU. See the [milestone record](docs/engineering.md#completion-based-roadmap).
 
@@ -48,7 +48,7 @@ flowchart LR
 - **Intake and validation.** CSV and flat JSON share a worker. Pydantic checks the schema, Polars measures row structure and Python evaluates typed constraints, exact decimals and cross-column rules. Required fields enforce presence. Business keys identify matching entities.
 - **Reconciliation.** Invalid rows are quarantined. A hash narrows candidates, then exact typed comparison distinguishes duplicates from same-key conflicts. Without keys, full rows must match.
 - **Recovery.** PostgreSQL commits outcomes and progress together every 250 records. A lease and attempt number fence stale workers. Retries can repeat computation without duplicating published rows.
-- **Corrections.** An approval appends a version and receipt. Accepted references remain protected. Exports pin a revision. CSV protects risky formula prefixes while JSON preserves original spelling.
+- **Corrections.** A [repair review](docs/runbook.md#review-and-reverse-repairs) explains trusted category, format and equality suggestions. Approve up to 200 records per revision or preview a whole-receipt reversal. Active references remain protected. Exports pin a revision. CSV protects risky formula prefixes while JSON preserves original spelling.
 - **Investigation.** Contextual interquartile ranges compare similar accepted records. Global ranges cover sparse groups. Scikit-learn Isolation Forest adds a multivariate view. Advisory flags never change accepted records.
 
 The web application uses Vite, Tailwind CSS and accessible text alongside visual summaries. SQLAlchemy and Psycopg connect the API and worker to PostgreSQL. Alembic manages schema history. [Design and invariants](docs/design.md) · [Engineering decisions](docs/engineering.md)
@@ -63,6 +63,6 @@ The web application uses Vite, Tailwind CSS and accessible text alongside visual
 
 ![Contextual analysis of a synthetic order with an unusually high amount, statistical limits and suggested checks](docs/analysis.jpg)
 
-Temporary workspaces expire after 24 hours. Use public or synthetic data. Cleanup is operator-initiated. The application requires a running worker and persistent database. Continuous streams, fuzzy matching and automated repairs are outside scope. [GitHub Actions](.github/workflows/ci.yml) checks the build and tests. Public hosting remains unverified. See the [operations and zero-cost deployment assessment](docs/operations.md).
+Temporary workspaces expire after 24 hours. Use public or synthetic data. Cleanup is operator-initiated. The application requires a running worker and persistent database. Continuous streams, fuzzy record linkage and unattended repairs are outside scope. [GitHub Actions](.github/workflows/ci.yml) checks the build and tests. Public hosting remains unverified. See the [operations and zero-cost deployment assessment](docs/operations.md).
 
 Inspired by the [C4GT MedPlat ingestion challenge](https://github.com/CodeForGoodTech/C4GT/issues/544).
