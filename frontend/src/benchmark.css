@@ -1,0 +1,15 @@
+.benchmark { padding: 18px clamp(14px, 2.5vw, 28px); margin: 20px 0; min-width: 0; }
+.benchmark summary { cursor: pointer; color: var(--teal); font-size: 14px; font-weight: 600; }
+.benchmark > summary { font-size: 17px; color: var(--nav); }
+.benchmark summary span { margin-left: 8px; font-size: 13px; font-weight: 500; color: var(--teal); }
+.benchmark h3 { font-size: 16px; color: var(--nav); margin: 0; }
+.benchmark p { margin: 12px 0; font-size: 14px; line-height: 1.55; color: #40556b; }
+.benchmark .method-select { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px; justify-content: space-between; }
+.benchmark select { margin-left: 8px; max-width: 100%; padding: 7px; border: 1px solid #9db1bd; border-radius: 6px; background: white; color: var(--nav); }
+.benchmark table { width: 100%; min-width: 570px; font-variant-numeric: tabular-nums; }
+.benchmark th, .benchmark td { padding: 10px; text-align: right; }
+.benchmark th:first-child { text-align: left; }
+.benchmark tbody th { font-weight: 600; background: transparent; color: var(--nav); text-transform: none; letter-spacing: normal; }
+@media (max-width: 540px) {
+  .benchmark select, .benchmark summary span { display: block; margin: 5px 0 0; }
+}

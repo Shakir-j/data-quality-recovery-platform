@@ -111,7 +111,7 @@ function Suggestions({ context, offset, change }: { context: Context; offset: nu
     if ('reason' in row) { manual.push(row); continue }
     available++
     const { ordinal, column, value, token } = row
-    const key = JSON.stringify([row.rule, column, row.method, row.original, value])
+    const key = JSON.stringify([row.rule, column, row.method, row.original, value, row.evidence])
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key)!.push(row)
     const choice = choices[ordinal]
@@ -142,8 +142,10 @@ function Suggestions({ context, offset, change }: { context: Context; offset: nu
               {checked && checked === eligible.length ? 'Clear group' : 'Select group'} ({eligible.length})</button>}
           </div>
           <p>{example.issue} {example.evidence}</p>
-          <p><strong>{example.risk}</strong> · {example.method}
-            {example.similarity !== undefined && ' · Similarity '+example.similarity.toFixed(3)+' on a 0–1 scale, not a probability.'}</p>
+          <p><strong>{example.risk}</strong> · {example.method === 'bean-trees-v1'
+            ? 'Extra Trees v1 · Dry Bean only. The predicted variety can be wrong.'
+            : 'Rule-based · '+example.method}
+            {example.similarity !== undefined && ' · Spelling similarity '+example.similarity.toFixed(3)+' on a 0–1 scale.'}</p>
           <details open={rows.length === 1}>
             <summary>{checked} of {rows.length} selected · Inspect or edit from #{example.ordinal}</summary>
             <div className="repair-options">

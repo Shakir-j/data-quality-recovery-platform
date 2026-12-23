@@ -51,7 +51,7 @@ export function Overview({ items }: { items: ImportItem[] }) {
 
 type Evidence = {
   ordinal: number; score: number; field: string; value: string; group: string | null
-  lower: number; upper: number; deviation: number
+  lower: number; upper: number; deviation: number; reference_n?: number
 }
 type Method = { threshold: number; flagged: number; examples: Evidence[]; bands: number[]; scored: number }
 type Report = { features: string[]; excluded: string[]; context: string | null; method: string
@@ -69,6 +69,8 @@ function Explanation({ e, context, forest }: { e: Evidence; context: string | nu
     <h4>{forest ? 'Unusual combination of values' : e.field + ' is unusually ' + (direction === 'above' ? 'high' : 'low')}</h4>
     <p>{forest && 'Supporting comparison only. '}<strong>{e.field} · {e.value}</strong> is {direction} the statistical
       range for accepted records {group}.</p>
+    {e.reference_n !== undefined && <p>Reference range based on {pages(e.reference_n)} observed values
+      {' '}of {e.field}, including this record. A flag alone does not indicate a validation failure.</p>}
     <dl className="limits">
       <div><dt>Lower limit</dt><dd>{limit(e.lower)}</dd></div>
       <div><dt>Upper limit</dt><dd>{limit(e.upper)}</dd></div>
@@ -127,7 +129,8 @@ function Investigation({ report, base, revision, names }: {
       </div>
     </div>
     <p className="scope">Measures · {report.features.join(', ')} · {report.accepted} accepted
-      {choice !== 'iqr' && report.context && ' · Reference groups by '+report.context}</p>
+      {choice !== 'iqr' && report.context && ' · Reference groups by '+report.context}
+      {forest && ' · The forest uses measures only. Groups inform the supporting range.'}</p>
     <details className="reference"><summary>Reference and exclusions</summary>
       <p>Exploratory fit on this revision. Groups with fewer than 20 observed values or zero spread use the global range.
         Missing cells skip statistical checks. The forest uses medians and needs two measures.

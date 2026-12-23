@@ -4,6 +4,7 @@ import { Icon, type SymbolName } from './Icon'
 import { History, ImportView, NewImport, Timestamp } from './Imports'
 import { Datasets, Timeline } from './Monitoring'
 import { Templates } from './Templates'
+import { Benchmark } from './Benchmark'
 import './monitoring.css'
 import { WorkspaceScope } from './controls'
 
@@ -233,6 +234,7 @@ export function App() {
             <History key={'results' + workspace.id} workspaceId={workspace.id} revision={revision} completed />
           </> : <>
             <History key={workspace.id} workspaceId={workspace.id} revision={revision} />
+            <Benchmark />
             <WorkspaceInfo session={workspace} end={() => update('end')} />
           </>}
         </WorkspaceScope.Provider>

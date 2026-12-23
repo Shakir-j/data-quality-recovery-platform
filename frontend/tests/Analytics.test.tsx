@@ -21,7 +21,7 @@ test('analysis uses the displayed revision for submission, evidence and record i
     .mockResolvedValueOnce(Response.json({status:'completed', report:{
       features:['amount'],excluded:['id'],method:'iqr',accepted:100,methods:{
         iqr:{flagged:1,scored:100,threshold:3,bands:[99,0,0,1],examples:[
-          {ordinal:8,field:'amount',value:'777',lower:0,upper:50,score:30,deviation:30}]}
+          {ordinal:8,field:'amount',value:'777',lower:0,upper:50,score:30,deviation:30,reference_n:98}]}
       }}})).mockResolvedValueOnce(Response.json({fields:['D083','777']}))
   vi.stubGlobal('fetch',fetch)
   render(<Analytics base="/imports/x" names={['id','amount']} revision={4} accepted={100} />)
@@ -30,6 +30,7 @@ test('analysis uses the displayed revision for submission, evidence and record i
   fireEvent.click(screen.getByText('Record #8'))
   expect(await screen.findByText('"D083"')).toBeTruthy()
   expect(screen.getByText('amount is unusually high')).toBeTruthy()
+  expect(screen.getByText(/98 observed values/)).toBeTruthy()
   expect(screen.getByText('Upper limit').nextElementSibling?.textContent).toBe('50')
   expect(fetch.mock.calls[1]![1]?.method).toEqual('POST')
   expect(fetch.mock.calls.every(([url]) => String(url).endsWith('revision=4'))).toBe(true)
