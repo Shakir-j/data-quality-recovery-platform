@@ -1,0 +1,70 @@
+{
+  "format": "rules-v1",
+  "name": "Order repairs",
+  "version": 1,
+  "config": {
+    "business_key": [
+      0
+    ],
+    "columns": [
+      {
+        "name": "order_id",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "city",
+        "kind": "string",
+        "required": true,
+        "allowed": [
+          "Chennai",
+          "Bangalore",
+          "Hyderabad",
+          "New Delhi",
+          "Austin",
+          "Auston"
+        ]
+      },
+      {
+        "name": "amount",
+        "kind": "decimal",
+        "required": true,
+        "minimum": "0",
+        "exclude_min": true
+      },
+      {
+        "name": "ordered",
+        "kind": "date",
+        "required": true,
+        "format": "YYYY-MM-DD"
+      },
+      {
+        "name": "region",
+        "kind": "string",
+        "required": true,
+        "allowed": [
+          "North",
+          "South"
+        ]
+      },
+      {
+        "name": "verified_region",
+        "kind": "string",
+        "required": true,
+        "allowed": [
+          "North",
+          "South"
+        ]
+      }
+    ],
+    "comparisons": [
+      {
+        "op": "eq",
+        "columns": [
+          4,
+          5
+        ]
+      }
+    ]
+  }
+}

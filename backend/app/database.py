@@ -1,8 +1,9 @@
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 
 from .config import Settings
 
-HEAD = "0008_monitoring"
+HEAD = "0009_repairs"
 metadata = sa.MetaData()
 datasets = sa.Table(
     "datasets", metadata,
@@ -164,6 +165,8 @@ versions = sa.Table(
     sa.Index("ix_accepted_match", "import_id", "match_hash",
              postgresql_where=sa.text("outcome = 'accepted'")),
     sa.Index("ix_record_outcome", "import_id", "outcome", "ordinal"),
+    sa.Index("ix_changed_revision", "import_id", "valid_from", "ordinal",
+             postgresql_where=sa.text("valid_from > 1")),
     sa.Index("ix_reference_cleanup", "import_id", "related_ordinal", "related_valid_from",
              postgresql_where=sa.text("related_ordinal IS NOT NULL")),
     import_ref(),
@@ -179,6 +182,12 @@ corrections = sa.Table(
     sa.Column("request_key", sa.Uuid, nullable=False),
     sa.Column("request_digest", sa.String(64), nullable=False),
     sa.Column("previous_stats", sa.JSON, nullable=False),
+    sa.Column("members", JSONB(none_as_null=True)),
+    sa.Column("reverses", sa.Integer),
+    sa.ForeignKeyConstraint(["import_id", "reverses"], ["corrections.import_id", "corrections.revision"],
+                            name="reversed_receipt"),
+    sa.UniqueConstraint("import_id", "reverses", name="reverse_once"),
+    sa.CheckConstraint("reverses IS NULL OR (members IS NOT NULL AND reverses < revision)", name="reverse_prior"),
     sa.Column("approved_at", sa.DateTime(timezone=True), server_default=sa.func.clock_timestamp(), nullable=False),
     sa.UniqueConstraint("workspace_id", "request_key", name="uq_correction_key"),
     sa.CheckConstraint("revision > previous_from AND previous_from >= 1", name="revision_order"),

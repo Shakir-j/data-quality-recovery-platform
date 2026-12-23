@@ -1,4 +1,5 @@
-"""Stateless preview and one-transaction, append-only approvals."""
+"""Shared reconciliation and publication for manual edits and reviewed repairs."""
+from collections import Counter
 from copy import deepcopy
 import asyncio
 import json
@@ -13,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .csv_input import MAX_FIELD, MAX_RECORD, settings_digest
 from .database import analysis, corrections, findings, jobs, versions, workspaces
-from .imports import accepts, authorize, completed, confirmed, definition, owner, unique_keys
+from .imports import accepts, authorize, completed, confirmed, definition, effective, owner, unique_keys
 from .reconciliation import canonical, classify, fingerprint, identity, relationship
 from .validation import Index, Strict, Validator
 
@@ -54,43 +55,58 @@ async def body(request, model):
     except TimeoutError:
         raise HTTPException(408) from None
     except (ValidationError, ValueError, RecursionError):
+        if model not in (Proposal, Approval):
+            fail("Choose distinct suggested records on one page or a single revision to reverse.", 422)
         fail("Use distinct column indices and text values up to 4,096 characters.", 422)
 
 
-def match_anchors(db, schema, old, new):
-    # Invalid and conflicting rows never own a group. Check the previous anchor
-    # and the destination anchor without walking their unchanged dependants.
-    wanted = set()
-    if old.outcome == "conflict":
-        previous = identity(schema, canonical(schema, old.fields))
-        wanted.add(previous)
-    if new["outcome"] != "invalid":
-        typed = canonical(schema, new["fields"])
-        target = identity(schema, typed)
-        new["match_hash"] = fingerprint(target)
-        wanted.add(target)
+def match_rows(db, schema, workspace, item, old_rows, rows, *, reversing=False):
+    """Resolve effective anchors once, then admit proposed rows in ordinal order."""
+    def typed_key(fields):
+        return identity(schema, canonical(schema, fields))
+
+    previous = {old.ordinal: typed_key(old.fields) for old in old_rows
+                if old.outcome in ("conflict", "duplicate")}
+    wanted = set(previous.values())
+    pending = []
+    for row in rows:
+        row.update(match_hash=None, related_ordinal=None, related_valid_from=None, related_outcome=None)
+        if row["outcome"] != "invalid":
+            values = canonical(schema, row["fields"])
+            key = identity(schema, values)
+            row["match_hash"] = fingerprint(key)
+            pending.append((row, key, values))
+            wanted.add(key)
+
     anchors = {}
     if wanted:
-        query = sa.select(versions).where(
-            versions.c.workspace_id == old.workspace_id, versions.c.import_id == old.import_id,
+        query = effective(workspace, item).where(
             versions.c.outcome == sa.literal_column("'accepted'"),
-            versions.c.match_hash.in_([fingerprint(key) for key in wanted]),
-            versions.c.valid_from < new["valid_from"]
-        ).order_by(versions.c.valid_from, versions.c.ordinal).execution_options(yield_per=250)
+            versions.c.match_hash.in_([fingerprint(key) for key in wanted])
+        ).execution_options(yield_per=250)
         with db.execute(query) as candidates:
             for anchor in candidates.mappings():
                 values = canonical(schema, anchor.fields)
                 key = identity(schema, values)
                 if key in wanted:
-                    anchors.setdefault(key, (anchor.ordinal, anchor.valid_from, values, anchor.fields))
-    if old.outcome == "conflict":
-        if anchors.get(previous, ())[:2] != (old.related_ordinal, old.related_valid_from):
+                    anchors[key] = (anchor.ordinal, anchor.valid_from, values, anchor.fields)
+    for old in old_rows:
+        if old.ordinal in previous and anchors.get(previous[old.ordinal], ())[:2] != (
+                old.related_ordinal, old.related_valid_from):
             fail("The previous reference could not be verified.")
-    if new["outcome"] == "invalid":
-        return None
-    anchor = anchors.get(target)
-    classify(new, typed, anchor[:3] if anchor else None)
-    return anchor[3] if anchor else None
+    if reversing:
+        for old in old_rows:
+            if old.outcome == "accepted":
+                anchors.pop(typed_key(old.fields), None)
+    references = {}
+    for row, key, values in pending:
+        anchor = anchors.get(key)
+        classify(row, values, anchor[:3] if anchor else None)
+        if anchor:
+            references[row["ordinal"]] = anchor[3]
+        else:
+            anchors[key] = (row["ordinal"], row["valid_from"], values, row["fields"])
+    return references
 
 
 def stats(item):
@@ -109,7 +125,7 @@ def revise_stats(item, old, new, prior, current):
         else:
             profile["counts"].pop(key, None)
     for name, label in (("rejected", "invalid"), ("duplicates", "duplicate"), ("conflicts", "conflict")):
-        result[name] += (new == label) - (old == label)
+        result[name] += new[label] - old[label]
     return result | dict(processed=item.total-result["rejected"], profile=profile, revision=item.revision+1)
 
 
@@ -144,8 +160,8 @@ def plan(db, workspace, item, query, proposal):
                               for i, kind in enumerate(old.value_types)]
     _, prior = validator.group([dict(old)])
     issues, current = validator.group([row])
-    anchor = match_anchors(db, schema, old, row)
-    updates = revise_stats(item, old.outcome, row["outcome"], prior, current)
+    anchor = match_rows(db, schema, workspace, item, [old], [row]).get(old.ordinal)
+    updates = revise_stats(item, Counter([old.outcome]), Counter([row["outcome"]]), prior, current)
     preview = dict(revision=item.revision, ordinal=old.ordinal, before=old.fields, after=fields,
                    previous=old.outcome, outcome=row["outcome"],
                    issues={key: validator.rules[key] for key in current["counts"]})
@@ -166,7 +182,7 @@ def approve_change(request, import_id, approval, key):
     signature = settings_digest([str(import_id), approval.model_dump()])
     with request.app.state.session.begin() as db:
         workspace = owner(request, db, lock=True)
-        receipt = db.execute(sa.select(corrections).where(
+        receipt = db.execute(sa.select(corrections.c.revision, corrections.c.ordinal, corrections.c.request_digest).where(
             corrections.c.workspace_id == workspace, corrections.c.request_key == key)).mappings().first()
         if receipt:
             if receipt.request_digest != signature:
@@ -182,19 +198,23 @@ def approve_change(request, import_id, approval, key):
         db.execute(versions.insert().values(**row))
         if issues:
             db.execute(findings.insert(), issues)
-        live = sa.exists().where(workspaces.c.id == workspace, workspaces.c.status == "active",
-                                 workspaces.c.expires_at > sa.func.clock_timestamp())
-        result = db.execute(jobs.update().where(
-            jobs.c.import_id == item.id, jobs.c.workspace_id == workspace, jobs.c.status == "completed",
-            jobs.c.revision == item.revision, jobs.c.config_digest == item.config_digest, live
-        ).values(**updates))
-        if result.rowcount != 1:
-            fail("Workspace or revision changed. Reload before correcting.")
-        db.execute(analysis.update().where(
-            analysis.c.workspace_id == workspace, analysis.c.import_id == item.id,
-            analysis.c.revision == item.revision, analysis.c.status.in_(("queued", "running", "retry"))
-        ).values(status="cancelled", updated_at=sa.func.clock_timestamp()))
+        publish(db, workspace, item, updates)
         return {"revision": row["valid_from"], "ordinal": old.ordinal}
+
+
+def publish(db, workspace, item, updates):
+    live = sa.exists().where(workspaces.c.id == workspace, workspaces.c.status == "active",
+                             workspaces.c.expires_at > sa.func.clock_timestamp())
+    result = db.execute(jobs.update().where(
+        jobs.c.import_id == item.id, jobs.c.workspace_id == workspace, jobs.c.status == "completed",
+        jobs.c.revision == item.revision, jobs.c.config_digest == item.config_digest, live
+    ).values(**updates))
+    if result.rowcount != 1:
+        fail("Workspace or revision changed. Reload before correcting.")
+    db.execute(analysis.update().where(
+        analysis.c.workspace_id == workspace, analysis.c.import_id == item.id,
+        analysis.c.revision == item.revision, analysis.c.status.in_(("queued", "running", "retry"))
+    ).values(status="cancelled", updated_at=sa.func.clock_timestamp()))
 
 
 def contract(model):
@@ -222,12 +242,24 @@ def history(request: Request, import_id: UUID, revision: int | None = Query(None
         workspace, item, _ = completed(request, db, import_id, revision)
         before, after = versions.alias("before"), versions.alias("after")
         query = sa.select(corrections.c.ordinal, corrections.c.revision, corrections.c.approved_at,
+                          corrections.c.members, corrections.c.reverses,
                           before.c.fields.label("before"), after.c.fields.label("after"),
                           before.c.outcome.label("previous"), after.c.outcome,
                           after.c.related_ordinal).select_from(corrections)
         for table, start in ((before, corrections.c.previous_from), (after, corrections.c.revision)):
             query = query.join(table, sa.and_(table.c.import_id == corrections.c.import_id,
                                               table.c.ordinal == corrections.c.ordinal, table.c.valid_from == start))
-        return db.execute(query.where(corrections.c.workspace_id == workspace, corrections.c.import_id == item.id,
-                                      corrections.c.revision <= item.revision)
-                          .order_by(corrections.c.revision.desc())).mappings().all()
+        records = db.execute(query.where(
+            corrections.c.workspace_id == workspace, corrections.c.import_id == item.id,
+            corrections.c.revision <= item.revision).order_by(corrections.c.revision.desc())).mappings().all()
+        undone = {r.reverses: r.revision for r in records if r.reverses}
+        result = []
+        for record in records:
+            entry = dict(record)
+            members = entry.pop("members") or {str(record.ordinal): [None, "manual"]}
+            methods = {method for _, method in members.values()}
+            if len(members) > 1:
+                entry = {key: entry[key] for key in ("revision", "approved_at", "reverses")}
+            result.append(dict(entry, count=len(members), reversed_by=undone.get(record.revision),
+                               method=methods.pop() if len(methods) == 1 else "mixed"))
+        return result

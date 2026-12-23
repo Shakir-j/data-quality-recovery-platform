@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import analysis, corrections, imports, monitoring, sessions
+from . import analysis, corrections, imports, monitoring, repairs, sessions
 from .csv_input import InvalidCSV
 from .json_input import InvalidJSON
 from .config import Settings
@@ -171,6 +171,7 @@ def create_app(settings: Settings, *, test_connection=None):
     api.include_router(sessions.router, prefix=PREFIX)
     api.include_router(imports.router, prefix=PREFIX)
     api.include_router(corrections.router, prefix=PREFIX)
+    api.include_router(repairs.router, prefix=PREFIX)
     api.include_router(analysis.router, prefix=PREFIX)
     api.include_router(monitoring.router, prefix=PREFIX)
     return api
