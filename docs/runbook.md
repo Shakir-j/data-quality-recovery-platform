@@ -30,6 +30,13 @@ Stop the old launcher before upgrading. Keep the named database volume and its m
 
 On a fresh machine, follow the [setup steps](#reproduce-in-a-fresh-location). The launcher generates its own database password for a new volume. No credentials or private files from another installation are required.
 
+## Review the workspace
+
+1. Open **Operations**. Check API, database and worker separately. A stale or unavailable worker signal calls for a launcher check. Keep the original job and inspect its progress before retrying. The API can still serve results while processing is delayed. Mean and p95 appear only after five and twenty timed completions respectively.
+2. For a short [orders rehearsal](#monitor-recurring-orders), use only files 2, 4 and 5 in a new dataset. Importing JSON into the template library only makes rules available. On the first CSV, save inferred defaults to see the confirmation guard. Return to editing without confirming, copy **Orders · v1**, then save again. Verify the key and amount minimum before processing each file. Check **Incoming quality** for 100% → 60% → 100% acceptance and 80% validation pass on the middle delivery. Inspect the grouped warnings and field profiles.
+3. In [repairs](#review-and-reverse-repairs), enter **133** in **Record number** and use **Find across pages**. Select the match, then **Reset filters**. Expect one selected in the 120-row group. **Show selected** checks scope across pages. Method, column, issue and state filters operate within the displayed page or lookup. Review the entire preview before approval. Leaving the import or reloading loses unsaved selections.
+4. Follow the [variety demonstration](#review-a-missing-variety) for a single ML suggestion. Open **Benchmarks** separately. Change datasets and measures, then check the exact table values. These experiments never read live imports.
+
 ## Explore advisory analysis
 
 1. Open **New import**, choose CSV or JSON and **Load synthetic example** for the selected format. Upload and preview 103 orders. Keep the suggested types. Under **Choose business key columns** select only `order_id`. Save, review and confirm. Expect 100 accepted, one duplicate, one conflict and one invalid record.
@@ -79,8 +86,8 @@ For the optional public demo, prepare the [verified Dry Bean cache](transfer.md#
 1. Under **Rule templates**, use **Import template JSON** with [bean-rules.json](../data/samples/bean-rules.json) once per workspace. Reuse **Dry Bean · v1** afterwards.
 2. Choose **New import**, CSV and [bean-demo.csv](../data/samples/bean-demo.csv). Use **Upload & preview**, **Use a rule template**, **Dry Bean · v1**, **Apply rules to draft**, **Save & review schema**, then **Confirm & start processing**. All 24 rows lack a required variety.
 3. Open **Repairs** and **Review repair suggestions**. Expect 12 suggestions and 12 manual cases. If no ML suggestions appear, check the cache and use the original file and exact rules. Avoid spreadsheet resaves.
-4. Expand **Inspect or edit from #3**, select only #3 and check DERMASON with SIRA as the alternative. For this demonstration, use **Preview selected (1)** and approve. R2 has 1 accepted and 23 invalid records. Use **Preview reversal** for R2 and **Confirm reversal**. R3 has 24 invalid records again.
-5. On the dashboard, expand **Benchmark evidence** and change **Benchmark dataset**. The displayed populations come from offline experiments and do not change when you approve a repair.
+4. Find record **3** using **Find across pages**, select only #3 and check DERMASON with SIRA as the alternative. For this demonstration, use **Preview selected (1)** and approve. R2 has 1 accepted and 23 invalid records. Use **Preview reversal** for R2 and **Confirm reversal**. R3 has 24 invalid records again.
+5. Open **Benchmarks** and change **Benchmark dataset**. The displayed populations come from offline experiments and do not change when you approve a repair.
 
 ## Try JSON and corrections
 

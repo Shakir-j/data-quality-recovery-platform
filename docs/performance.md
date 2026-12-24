@@ -41,3 +41,69 @@ Use the [local setup](runbook.md#reproduce-in-a-fresh-location), start the proje
 ```powershell
 python -B -c "import dev; dev.run(dev.PYTHON, '-B', 'benchmark.py', '1000', cwd=dev.BACKEND, env=dev.backend_env())"
 ```
+
+## Version 2 Phase 4
+
+### Pipeline reference
+
+Fresh runs before changing dashboard reads and rendering, using the same laptop and interruption harness. Times are seconds. Each repeated column reports its own median except peak memory, which reports the highest observed process working set. Resume overlaps processing. Accepted CSV generation is outside total. Larger runs skipped analysis. The original single observations above are historical context. These timings do not establish a processing speedup.
+
+| Rows | Runs | Ingest | Validate | Match | Publish | Resume | CSV | Total | Total range | Rows/s | Peak MiB | DB growth B |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 3 | 0.0971 | 0.0057 | 0.0413 | 0.142 | 0.1282 | 0.0211 | 0.3714 | 0.3484–0.3956 | 2692 | 147.5 | 704512 |
+| 10,000 | 3 | 0.112 | 0.057 | 0.5121 | 1.3656 | 1.1182 | 0.0807 | 2.2102 | 2.089–2.2624 | 4525 | 150.27 | 4513792 |
+| 25,000 | 1 | 0.1476 | 0.173 | 1.543 | 4.018 | 3.6195 | 0.2054 | 6.2091 | — | 4026 | 131.8 | 10657792 |
+| 50,000 | 1 | 0.1796 | 0.3705 | 3.8741 | 8.921 | 7.9045 | 0.3992 | 13.968 | — | 3580 | 134.86 | 21184512 |
+| 100,000 | 1 | 0.2269 | 0.6663 | 7.582 | 14.8435 | 12.5572 | 0.7048 | 24.4188 | — | 4095 | 138.07 | 41926656 |
+
+All nine trials resumed on attempt two and passed outcome and accepted export count checks. At 100,000 rows the Python process used 10.625 CPU seconds during processing. Database publication accounted for about 61% of wall time. Matching took another 31%. Changing checkpoint size or removing indexes risks more replay or slower reference lookup. Keep 250-row commits and exact equality verification until a controlled alternative demonstrates a net benefit.
+
+**Supported capacity stays at 10,000 records, 4 MiB and 64 fields.** Synthetic narrow files in disposable schemas cannot establish memory, contention, worst-case findings, browser or revision costs for larger inputs. Database growth excludes WAL. Peaks exclude Docker and the browser. The 16 GB test machine does not establish an 8 GB guarantee. Keep 200 rows per repair batch and 100 approvals per import including reversals.
+
+### Application measurements
+
+The [workflow profiler](../backend/profile_workflows.py) uses four synthetic deliveries. Times in milliseconds are minimum / median / maximum of seven in-process GETs. Statement counts include ownership verification. Payloads are uncompressed response bytes after the changes. These exclude browser rendering and real network latency.
+
+| Request | Before | After | SQL before → after | Bytes |
+|---|---|---|---|---:|
+| Dashboard history | 11.50 / 12.63 / 16.52 | 8.31 / 9.05 / 10.66 | 3 → 2 | 1,753 |
+| History with worker signal, now the default dashboard request | unavailable | 10.32 / 11.00 / 14.08 | — → 2 | 1,788 |
+| Dataset history | 12.82 / 14.07 / 16.41 | 13.06 / 13.32 / 15.93 | 3 → 3 | — |
+| Suggestions | 18.17 / 19.02 / 25.90 | 19.85 / 21.67 / 26.04 | 4 → 4 | 53,373 |
+
+The original history response used 1,493 bytes. The worker signal shares the history request. One 120-row preview and approval took 34.32 and 65.67 ms before, 36.58 and 67.65 ms after. Suggestions and batch actions show no speedup. No evidence justified new indexes or a cache with revision invalidation risk.
+
+[Scale test](../frontend/tests/Scale.test.tsx) with 200 collapsed candidates and one mocked request in both runs. Mounted elements before/after selecting the group fell from 1,028/1,429 to 54/55. One happy-dom load/select observation went from 72/50 to 35/3 ms. The regression guards element count and requests, without imposing a machine-dependent timing threshold. These are component observations, excluding browser paint.
+
+| Windows Vite asset | Phase 3 local kB (gzip) | Phase 4 initial kB (gzip) | Phase 4 deferred kB (gzip) |
+|---|---:|---:|---:|
+| JS | 340.04 (102.06) | 331.28 (101.14) | 27.78 (6.66) |
+| CSS | 38.97 (8.07) | 48.53 (11.79) | 1.06 (0.49) |
+
+Loading benchmark evidence on demand reduced initial JS. The responsive styles increased initial JS plus CSS by 2.80 kB compressed. Total assets grow further when opening Benchmarks. Small SVG plots and labelled bars avoid loading a general chart runtime for these views.
+
+**Published comparison.** [Phase 3 Linux Actions build](https://github.com/Shakir-j/data-quality-recovery-platform/actions/runs/51425265896/job/158903889092) reported CSS **37.80 / 9.32 kB** raw/gzip. The earlier 38.97 / 8.07 observation was local. The final Phase 5 Windows build again differs from Linux for CSS (48.53 / 11.79). Keep build environments separate. The precise cause of the CSS differences was not isolated.
+
+| Linux asset in kB (gzip) | Phase 3 Actions | Phase 5 Docker initial | Phase 5 deferred |
+|---|---:|---:|---:|
+| JS | 340.04 (102.06) | 331.61 (101.26) | 27.78 (6.66) |
+| CSS | 37.80 (9.32) | 47.37 (11.53) | 1.06 (0.49) |
+
+Initial Linux JS plus CSS grew 1.41 kB compressed between these builds. Docker and Actions are different Linux environments.
+
+From the repository root, run the following separately with the local database available. For the second command, choose a single size from the table and check free resources first. Never change the application limit. Each process uses its own temporary schema.
+
+```powershell
+python -B -c "import dev; dev.run(dev.PYTHON,'-B','profile_workflows.py',cwd=dev.BACKEND,env=dev.backend_env())"
+python -B -c "import dev; dev.run(dev.PYTHON,'-B','-c','from benchmark import trial; trial(1000)',cwd=dev.BACKEND,env=dev.backend_env())"
+```
+
+## Hosted container rehearsal
+
+One local Linux app container, 0.1 CPU, 512 MiB RAM, no swap, no public network. The client and TLS PostgreSQL 18 ran outside its cgroup. A temporary CA validated the server name. A mismatched IP failed. PostgreSQL reported TLS 1.3. The app ran as UID 10001 with a restricted SQL login on port 9018.
+
+- Uploaded 10,000 synthetic rows with a unique code, varied amounts, units and two markets. After observing 4,250 committed rows, requested a restart. The stored checkpoint reached 4,750. Attempt two completed with 10,000 accepted export rows. Client wait was 42.88 seconds after start acknowledgement, including restart and polling.
+- Global IQR, contextual IQR and Isolation Forest on that revision completed in 31.0 seconds of client wait. Post-restart cgroup memory peak was 346,841,088 bytes (330.8 MiB), zero OOM kills. The previous container instance had a separate counter. Both web role connections remained idle for at least 161 seconds after the workload.
+- The final image, after moving wakeup to transaction commit, reused the disposable database. Verified static assets, liveness, readiness, cookie attributes, a new 133-row import, 120 approved and reversed repairs, accepted CSV counts 1 / 121 / 1 for R1–R3, an insufficient-data analysis and foreign workspace denial. The first probe preceded socket binding. Wait for the readiness result before starting acceptance.
+
+These observations support a small single-instance demo. Production provider latency, managed cold start, external HTTPS termination, simultaneous users, 64-field worst cases and hosted storage growth still require verification. The [release guide](release.md) describes deployment controls.

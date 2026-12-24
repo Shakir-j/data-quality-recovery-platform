@@ -23,6 +23,31 @@ All 12 development milestones are complete and approved for publication. The loc
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
 
+## Version 2 · Phase 5 · Release candidate
+
+**Local verification.** 225 backend and PostgreSQL tests plus 70 frontend tests passed. Strict TypeScript, Vite build, offline dependency checks and all 40 mirrored frontend inputs passed. Alembic remained at `0009_repairs` without drift. Read-only checksums matched across 12 historical tables, including 51 imports, 15,674 record versions and 23 receipts. The Windows UI, API, database and local worker were healthy after restart. Publication and hosted acceptance remain pending.
+
+- Worker diagnostics previously treated a long fit as failed after 20 seconds. Claimed analysis now has a bounded busy state through the 90-second lease window. A dead thread or lost local session cannot keep reporting healthy. Tests cover busy, expired, stopped and unavailable states.
+- Constant cloud polling would keep a metered database awake. The hosted worker scans on startup, drains due work and waits for an in-process event while idle. Commit hooks wake it even if the HTTP response is lost. Rollback leaves it asleep. Outstanding leases and delayed retries keep a bounded rescan active. This relies on a single web process.
+- Verified TLS hostname rejection, a restricted runtime role and startup against an existing database. A premature HTTP probe failed before socket binding. Wait for health before testing. The [rehearsal](performance.md#hosted-container-rehearsal) includes an interrupted import and optional analysis. No provider traffic or hosted uptime has been tested.
+- Reconciled the Phase 3 CSS discrepancy against the actual published Linux job. Preserve build environment and measurement scope when comparing sizes.
+
+## Version 2 · Phase 4 · Workspace review
+
+**Visual review accepted** for the desktop dashboard, historical trends, mobile dashboard, Operations and Benchmarks. See the [review steps](runbook.md#review-the-workspace), [decisions](design.md#version-2-workspace-and-diagnostics) and [measurements](performance.md#version-2-phase-4).
+
+- Saving a template in the library looked like applying it. The editor now separates available, copied, changed and matching settings. The review requires deliberate consent for permissive or bypassed rules. Tests cover the guard and the difference between a key and its stored Required flag.
+- Collapsing a repair group left every editor mounted. Mounting details on demand reduced the selected 200-row group from 1,429 elements to 55. Keeping choices outside those editors preserves them across filtering and record lookup. A preview includes hidden selections.
+- Previous dashboard reads counted and fetched separately. The 20-import cap permits one consistent inventory after ownership verification. A real worker loop signal distinguishes an available API from an available processor. A long task can delay that signal. The server lease still decides recovery.
+- Related warnings are grouped. Missing or incompatible measurements leave gaps. A statistical shift alone cannot establish worsening quality. Exact values accompany the plots. A generic utility class added an unintended outline to the outcome chart. A scoped name fixed it.
+- The earlier monitoring and benchmark visualization backlogs below are addressed here. Benchmark measures and data remain fixed. Phase 3 experiments were reused. No new dependency, schema or capacity increase.
+
+**Verification.** 221 backend/PostgreSQL and 70 frontend tests passed, including the prior 281-test foundation. Strict TypeScript, production build, lock and dependency checks passed. Alembic remained at `0009_repairs` without drift. Read-only checksums over pre-existing rows matched in all 12 data tables, excluding transient workspace sessions and newly added demonstration data.
+
+**Automated browser rehearsal.** Three synthetic deliveries showed 100%, 60%, 100% acceptance and an 80% middle validation pass rate. Selecting #133 survived clearing the lookup. Approving 120 suggestions moved accepted rows from 1 to 121. Reversal restored 132 invalid rows. Dry Bean #3 showed DERMASON with SIRA as alternative. Approval and reversal changed invalid counts from 24 to 23 to 24. Both histories retained R2 and R3. Verified benchmark switches, live Operations, back/forward, refresh and keyboard drawer dismissal. Checked representative pages at 1920, 1366, 1280, 768, 390 and 360 CSS pixels. This is a browser sample, with no physical device, screen reader or full accessibility audit.
+
+**Interview takeaway.** A visually collapsed panel can still allocate every input. Measure the actual DOM and SQL statements alongside timing. A fast isolated worker benchmark alone cannot justify changing a public input contract.
+
 ## Version 2 · Phase 3 · Evaluating decisions under review limits
 
 Implemented locally for independent review. [Methods and results](transfer.md) preserve the earlier benchmark and separate controlled damage, unlabelled observations and simulated clean controls. The dashboard reads the same aggregate JSON as the report. Replaying the frozen evaluation reproduced all non-timing metrics. No new dependency or migration.

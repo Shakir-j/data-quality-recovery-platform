@@ -2,9 +2,23 @@
 
 An order can pass every validation rule and still duplicate a previous order. This application helps an analyst find those differences, investigate unusual values, review suggestions, approve individual or grouped repairs and export a consistent result even after worker interruptions.
 
-**All 12 development milestones are complete and approved.** The application runs locally on Windows without a paid API or GPU. See the [milestone record](docs/engineering.md#completion-based-roadmap).
+**Run locally or review the [container deployment guide](docs/release.md).** The Windows application and isolated Linux release image have been tested. Public deployment is pending. Use synthetic or public data only.
 
-![Dashboard after correcting one synthetic order. All 103 pass validation, 101 are accepted and two carry advisory flags.](docs/dashboard.jpg)
+[Architecture](#how-it-works) · [Demo](#try-it-locally) · [Performance](docs/performance.md#version-2-phase-4) · [ML evaluation](docs/transfer.md) · [Engineering log](docs/engineering.md)
+
+![Local demonstration workspace with 546 processed records, 339 accepted and 353 passing validation.](docs/phase4-dashboard.jpg)
+
+Review template confirmation, [delivery trends](docs/phase4-trends.jpg), record lookup across repair pages and worker diagnostics. See the [mobile view](docs/phase4-mobile.jpg), [review walkthrough](docs/runbook.md#review-the-workspace) and [measured limits](docs/performance.md#version-2-phase-4).
+
+## Technology
+
+| Layer | Implementation |
+|---|---|
+| Interface | React, TypeScript, Vite, Tailwind CSS, SVG |
+| API and processing | Python 3.14, FastAPI, Uvicorn, Pydantic, Polars |
+| Transactions and durable jobs | PostgreSQL 18, SQLAlchemy, Psycopg, Alembic |
+| Statistical and ML analysis | NumPy, scikit-learn, CPU only |
+| Delivery and tests | Docker, Compose, uv, npm, pytest, Vitest, React Testing Library, GitHub Actions |
 
 ## Try it locally
 
@@ -25,15 +39,15 @@ For an existing installation, start Docker Desktop and open PowerShell in the re
 
 [More examples](docs/runbook.md#reproduce-the-validation-demo) · [JSON API](docs/runbook.md#programmatic-json-example) · [Worker interruption demo](docs/runbook.md#reproduce-a-worker-interruption)
 
-## Version 2 · Monitor recurring deliveries
+## Monitor recurring deliveries
 
 Create a named dataset to track separate CSV or JSON imports. Save reviewed rules as versioned templates, check incoming headers and sample values, and compare original quality across deliveries. Corrections appear separately. Monitoring never edits records or changes acceptance.
 
 Try the [five-file orders walkthrough](docs/runbook.md#monitor-recurring-orders) or read the [metric definitions and thresholds](docs/design.md#version-2-monitoring). Export templates and source baselines before the temporary workspace expires. Keep downloaded files private.
 
-## Version 2 · Evaluate repair suggestions
+## Evaluate repair suggestions
 
-Open **Benchmark evidence** on the dashboard to compare rule-based repairs, missing-category predictions and alert workloads. On 2,475 masked public labels, Extra Trees offered 1,526 replacements. Six were wrong. [Try the 24-row demonstration](docs/runbook.md#review-a-missing-variety) to inspect the evidence, approve one suggestion and reverse it. Predictions are restricted to that public example. Other imports retain the existing rules.
+Open **Benchmarks** in the sidebar to compare rule-based repairs, missing-category predictions and alert workloads. On 2,475 masked public labels, Extra Trees offered 1,526 replacements. Six were wrong. [Try the 24-row demonstration](docs/runbook.md#review-a-missing-variety) to inspect the evidence, approve one suggestion and reverse it. Predictions are restricted to that public example. Other imports retain the existing rules.
 
 [Methods, measurements and reproduction](docs/transfer.md) · [Aggregate results](frontend/src/benchmark.json). The sample adapts Köklü and Özkan's [UCI Dry Bean data](https://doi.org/10.24432/C50S4B) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It selects six measurements, renames fields and hides the variety.
 
@@ -63,11 +77,17 @@ The web application uses Vite, Tailwind CSS and accessible text alongside visual
 
 | Question | Local evidence |
 |---|---|
-| What fits in the app? | Up to 4 MiB, 10,000 rows and 64 fields per import. One 10,000-row mixed workload took 2.76 s through completion. |
-| Can the pipeline go further? | A single isolated 100,000-row experiment with simulated lease loss took 25.34 s. [Workload, stage timings and scope](docs/performance.md) |
+| What fits in the app? | Up to 4 MiB, 10,000 rows and 64 fields per import. One 10,000-row mixed workload took a median 2.210 s across three runs with simulated interruption. |
+| Can the pipeline go further? | A single isolated 100,000-row experiment with simulated lease loss took 24.419 s on the local laptop. [Workload, stage timings and scope](docs/performance.md) |
 | How useful are alerts? | Contextual IQR achieved F1 of 0.809 on held-out synthetic order injections and 0.459 on injected UCI bike data. Natural bike observations have no verified error labels. [Evaluation, attribution and review burden](docs/evaluation.md) |
 
 ![Contextual analysis of a synthetic order with an unusually high amount, statistical limits and suggested checks](docs/analysis.jpg)
+
+## Deployment and limits
+
+The [multi-stage image](Dockerfile) serves the compiled UI and API from one HTTPS origin behind a TLS-terminating host. One supervised queue consumer wakes on commit and resumes pending work after restart. The [operator guide](docs/release.md) covers an explicit migration, verified database TLS, least-privilege credentials, health checks and shutdown. The local development launcher still uses a separate worker process.
+
+In a disposable Linux container limited to 0.1 CPU and 512 MiB, a 10,000-row upload resumed after a restart and exported all accepted rows. Global and contextual IQR and Isolation Forest completed with a measured post-restart peak of 330.8 MiB. This single workload excludes PostgreSQL and browser memory. Concurrent public traffic, cold starts on the provider and wide worst-case inputs remain unverified. Dry Bean repair predictions require the optional local public archive.
 
 Temporary workspaces expire after 24 hours. Use public or synthetic data. Cleanup is operator-initiated. The application requires a running worker and persistent database. Continuous streams, fuzzy record linkage and unattended repairs are outside scope. [GitHub Actions](.github/workflows/ci.yml) checks the build and tests. Public hosting remains unverified. See the [operations and zero-cost deployment assessment](docs/operations.md).
 

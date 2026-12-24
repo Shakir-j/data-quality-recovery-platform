@@ -1,6 +1,6 @@
 # Version 2 · Can we recover missing labels and prioritize alerts?
 
-**Decision.** Offer Extra Trees suggestions only for the [public demonstration](runbook.md#review-a-missing-variety). Keep live anomaly scoring unchanged. The [dashboard snapshot](../frontend/src/benchmark.json) contains aggregate results from `transfer-v1`. These are simulated workloads. Neither public source has verified labels for naturally occurring errors.
+**Decision.** Offer Extra Trees suggestions only for the [public demonstration](runbook.md#review-a-missing-variety). Keep live anomaly scoring unchanged. The [offline benchmark snapshot](../frontend/src/benchmark.json) contains aggregate results from `transfer-v1`. These are simulated workloads. Neither public source has verified labels for naturally occurring errors.
 
 ## Reference populations
 
