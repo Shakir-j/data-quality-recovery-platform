@@ -100,10 +100,12 @@ def publish(factory, job, report=None, retry=False):
                  updated_at=clock())).rowcount == 1
 
 
-def run_once(factory):
+def run_once(factory, *, activity=None):
     job = claim(factory)
     if not job:
         return False
+    if activity:
+        activity(analysing=True)
     try:
         from .detection import analyse
         with factory() as db:
@@ -121,4 +123,7 @@ def run_once(factory):
         from .worker import transient
         # An uncertain completion can never overwrite a committed report.
         publish(factory, job, retry=transient(exc))
+    finally:
+        if activity:
+            activity(analysing=False)
     return True

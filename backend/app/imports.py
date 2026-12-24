@@ -14,8 +14,8 @@ import sqlalchemy as sa
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from . import json_input
-from .database import analysis, datasets, links
+from . import drift, json_input, operations
+from .database import analysis, datasets, links, templates
 from .csv_input import (CHUNK, MAX_BYTES, SETTINGS, InvalidCSV, check_name, digest,
                         inspect_csv, settings_digest, spreadsheet_cell)
 from .database import chunks, configs, corrections, findings, imports, jobs, receipts, versions, workspaces
@@ -70,6 +70,8 @@ class Detail(Summary):
         return {"processed": self.processed, "wrong_width": self.rejected}
 
 class HistoryItem(Summary):
+    completed_at: datetime | None
+    finding_count: int | None
     processor: str
     duplicates: int
     conflicts: int
@@ -80,6 +82,7 @@ class HistoryItem(Summary):
 
 
 class History(BaseModel):
+    service: operations.Service | None = None
     items: list[HistoryItem]
     total: int
 
@@ -131,6 +134,10 @@ def select_imports(workspace, detailed=False):
                         sa.func.coalesce(jobs.c.duplicates, 0).label("duplicates"),
                         sa.func.coalesce(jobs.c.conflicts, 0).label("conflicts"),
                         sa.func.coalesce(jobs.c.revision, 1).label("revision"),
+                        sa.case((jobs.c.status == "completed", jobs.c.updated_at)).label("completed_at"),
+                        sa.case((jobs.c.status == "completed", sa.literal_column(
+                            "(SELECT coalesce(sum(value::int),0) FROM json_each_text(jobs.profile->'counts'))"
+                        ))).label("finding_count"),
                         analysis.c.status.label("analysis_status"), analysis.c.flagged,
                         analysis.c.report["reason"].as_string().is_not(None).label("insufficient")])
     return (sa.select(*columns).select_from(source)
@@ -265,10 +272,10 @@ Offset = Annotated[int, Query(ge=0, le=10000)]
 Limit = Annotated[int, Query(ge=1, le=50)]
 
 
-@router.get("")
+@router.get("", response_model_exclude_unset=True)
 def history(request: Request, offset: Offset = 0, limit: Limit = 10,
             workspace_id: UUID | None = None, completed_only: bool = False,
-            recovery_only: bool = False) -> History:
+            recovery_only: bool = False, service: bool = False) -> History:
     with request.app.state.session() as db:
         workspace = owner(request, db, expected=workspace_id)
         query = select_imports(workspace).order_by(imports.c.created_at.desc(), imports.c.id.desc())
@@ -278,8 +285,18 @@ def history(request: Request, offset: Offset = 0, limit: Limit = 10,
             query = query.where(sa.or_(stale(), jobs.c.status.in_(("interrupted", "failed")),
                                        jobs.c.attempt > 1, jobs.c.rejected > 0,
                                        jobs.c.revision > 1, jobs.c.conflicts > 0))
-        total = db.scalar(sa.select(sa.func.count()).select_from(query.order_by(None).subquery()))
-        return History(items=list(db.execute(query.limit(limit).offset(offset)).mappings()), total=total)
+        # MAX_IMPORTS bounds the inventory. A single snapshot avoids count/page races.
+        runner = getattr(request.app.state, "runner", None)
+        if service and runner is None:
+            query = query.add_columns(operations.signal_state().label("worker_state"))
+        rows = list(db.execute(query).mappings())
+        extra = {}
+        if service and runner is not None:
+            extra["service"] = runner.status()
+        elif service:
+            extra["service"] = (operations.Service(worker=rows[0]["worker_state"] or "unavailable")
+                                if rows else operations.status(db))
+        return History(items=rows[offset:offset+limit], total=len(rows), **extra)
 
 
 @router.get("/{import_id}")
@@ -334,10 +351,21 @@ def schema_review(request: Request, import_id: UUID):
         frozen = item.status != "preview"
         result = dict(reconciliation=item.reconciled, config=row.definition if row else None,
                       config_digest=row.config_digest if row else None, frozen=frozen)
-        dataset = db.scalar(sa.select(links.c.dataset_id).where(
-            links.c.import_id == import_id, links.c.workspace_id == workspace))
+        dataset = db.execute(sa.select(links.c.dataset_id, datasets.c.name).select_from(
+            links.join(datasets)).where(links.c.import_id == import_id, links.c.workspace_id == workspace)).first()
         if dataset:
-            result["dataset_id"] = dataset
+            result.update(dataset_id=dataset.dataset_id, dataset_name=dataset.name)
+        if item.reconciled and not frozen:
+            # Only compatible labels and digests. Copying still requires an explicit preview.
+            matches = []
+            for template in db.execute(sa.select(templates.c.name, templates.c.version, templates.c.definition)
+                                       .where(templates.c.workspace_id == workspace)
+                                       .order_by(templates.c.name, templates.c.version.desc())):
+                mapped = drift.remap(Schema.model_validate(template.definition), item.columns)
+                if mapped:
+                    matches.append(dict(label=f"{template.name} · v{template.version}",
+                                        digest=json_input.config_digest(mapped, item.parser)))
+            result["compatible"] = matches
         if frozen:
             confirmed(row, item)
             return result

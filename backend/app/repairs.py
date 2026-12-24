@@ -52,13 +52,18 @@ def load(request, db, ident, revision):
 
 @router.get("")
 def recommendations(request: Request, import_id: UUID, revision: int = Query(ge=1, le=101),
-                    offset: int = Query(0, ge=0, le=10000)):
+                    offset: int = Query(0, ge=0, le=10000),
+                    ordinal: int | None = Query(None, ge=1, le=10000)):
     """Review one page of unresolved records. Preview checks the selected set together."""
     with request.app.state.session() as db:
         _, item, query, validator = load(request, db, import_id, revision)
         unresolved = query.where(versions.c.outcome.in_(("invalid", "conflict")))
+        if ordinal is not None:
+            if offset:
+                raise HTTPException(422)
+            unresolved = unresolved.where(versions.c.ordinal == ordinal)
         page = db.execute(unresolved.offset(offset).limit(LIMIT)).mappings().all()
-    return dict(revision=revision, total=item.rejected+item.conflicts, limit=LIMIT,
+    return dict(revision=revision, total=len(page) if ordinal is not None else item.rejected+item.conflicts, limit=LIMIT,
                 items=[proposal(item, row, validator, request.app.state.bean_demo) for row in page])
 
 

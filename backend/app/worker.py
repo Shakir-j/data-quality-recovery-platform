@@ -7,7 +7,7 @@ import polars as pl
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
 
-from . import json_input
+from . import json_input, operations
 from .config import Settings
 from .csv_input import GROUP, SETTINGS, InvalidCSV, digest, records, settings_digest
 from .database import chunks, configs, findings, imports, jobs, make_engine, versions, workspaces
@@ -267,7 +267,7 @@ def process(factory, job, after_commit=None):
         stop_attempt(factory, job, checkpoint, str(exc) or "Source verification failed.")
 
 
-def run_once(factory, import_id=None):
+def run_once(factory, import_id=None, *, pulse=None):
     job = claim(factory, import_id)
     if not job:
         return False
@@ -276,6 +276,8 @@ def run_once(factory, import_id=None):
     def remember(end):
         nonlocal checkpoint
         checkpoint = end
+        if pulse:
+            pulse()
 
     try:
         process(factory, job, after_commit=remember)
@@ -289,16 +291,16 @@ def run_once(factory, import_id=None):
     return True
 
 
-def main():
+def serve(factory, pulse):
     from .analysis import run_once as analyse_once
-    engine = make_engine(Settings.load())
-    factory = sessionmaker(engine)
     delay = 1
     try:
         while True:
             try:
-                ingested = run_once(factory)
-                if not analyse_once(factory) and not ingested:
+                ingested = run_once(factory, pulse=pulse)
+                analysed = analyse_once(factory, activity=pulse)
+                pulse()
+                if not analysed and not ingested:
                     time.sleep(1)
                 delay = 1
             except Exception as exc:
@@ -309,6 +311,13 @@ def main():
                 delay = min(delay * 2, 30)
     except KeyboardInterrupt:
         pass
+
+
+def main():
+    engine = make_engine(Settings.load())
+    try:
+        with operations.heartbeat(engine) as pulse:
+            serve(sessionmaker(engine), pulse)
     finally:
         engine.dispose()
 

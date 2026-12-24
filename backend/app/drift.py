@@ -205,6 +205,10 @@ class Profile:
                     median=median(self.numbers) if self.numbers else None, iqr=q[2]-q[0] if q else None)
 
 
+def category_count(values):
+    return "1 category" if len(values) == 1 else f"{len(values)} categories"
+
+
 def compare_fields(before, after, keys):
     fields, alerts = [], []
     for name, left in before.items():
@@ -234,7 +238,7 @@ def compare_fields(before, after, keys):
                 n, m = a.total(), b.total()
                 tv = Fraction(sum(abs(a[k]*m-b[k]*n) for k in union), 2*n*m)
                 if tv >= Fraction(35, 100):
-                    alerts.append(issue(name, f"{len(a)} categories", f"{len(b)} categories",
+                    alerts.append(issue(name, category_count(a), category_count(b),
                                         f"Category mix shifted · total variation {tv:.1%}",
                                         "Inspect category mappings and changes in source mix."))
     return fields, alerts
