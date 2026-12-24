@@ -38,3 +38,13 @@ test('different ML alternatives stay separate and suggestions require selection'
   expect(screen.queryByText(/Select group/)).toBeNull()
   expect((screen.getByText('Preview selected (0)') as HTMLButtonElement).disabled).toBe(true)
 })
+
+test('offline charts keep the population as the full scale across measures', () => {
+  render(<Benchmark expanded/>)
+  fireEvent.change(screen.getByLabelText('Repair measure'), {target:{value:'incorrect'}})
+  const bars = document.querySelectorAll<HTMLElement>('.ranking i')
+  expect(parseFloat(bars[1]!.style.width)).toBeCloseTo(600/2475)
+  fireEvent.change(screen.getByLabelText('Alert measure'), {target:{value:'untouched_alerts'}})
+  fireEvent.change(screen.getByLabelText('Benchmark dataset'), {target:{value:'energy'}})
+  expect(parseFloat(bars[3]!.style.width)).toBeCloseTo(120900/3853)
+})

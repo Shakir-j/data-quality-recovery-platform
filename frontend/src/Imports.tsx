@@ -5,6 +5,7 @@ import { ValidationResults } from './ValidationResults'
 import { useRef, useState } from 'react'
 import { problemText, request, type ImportItem, type ImportDetail, type Page, type ResultRow } from './api'
 import { Icon } from './Icon'
+import { Operations, type Service } from './Operations'
 import { Overview } from './Analytics'
 
 const ongoing = (item: ImportItem) => ['queued', 'running', 'interrupted'].includes(item.status)
@@ -24,6 +25,9 @@ function State({ item }: { item: ImportItem }) {
   return <span className={'badge ' + item.status}>{label}</span>
 }
 
+function monitor(page: Page<ImportItem>) { return historyActive(page) ? 2500 : 15000 }
+function dashboardPoll(page: Page<ImportItem>) { return historyActive(page) ? 1800 : 30000 }
+
 function historyActive(page: Page<ImportItem>) {
   return page.items.some(i => ongoing(i) || ['running','queued','retry'].includes(i.analysis_status ?? ''))
 }
@@ -36,21 +40,24 @@ function analysisLabel(item: ImportItem) {
   return item.analysis_status ? 'Analysis '+item.analysis_status : 'Analysis available'
 }
 
-export function History({ revision, workspaceId, completed = false, recovery = false }: {
-  revision: number; workspaceId: string; completed?: boolean; recovery?: boolean
+export function History({ revision, workspaceId, completed = false, recovery = false, operations = false }: {
+  revision: number; workspaceId: string; completed?: boolean; recovery?: boolean; operations?: boolean
 }) {
   const [offset, setOffset] = useState(0)
   const filter = recovery ? '&recovery_only=true' : completed ? '&completed_only=true' : ''
   const [query,setQuery] = useState('')
   const [status,setStatus] = useState('')
   // A workspace holds at most 20 imports. Filter the complete inventory before paging.
-  const { data, feedback } = useData<Page<ImportItem>>('/imports?limit=20&offset=0' +
-    '&workspace_id=' + workspaceId + filter, revision, historyActive)
+  const { data, feedback } = useData<Page<ImportItem> & {service?: Service}>('/imports?limit=20&offset=0' +
+    '&workspace_id=' + workspaceId + filter + (filter ? '' : '&service=true'), revision, operations ? monitor : (!filter ? dashboardPoll : historyActive))
   const matches = data?.items.filter(row => row.filename.toLowerCase().includes(query.toLowerCase())
     && (!status || row.status === status)) ?? []
   const page = Math.min(offset,Math.max(0,Math.floor((matches.length-1)/8)*8))
   return <>
-    {data && !feedback && !completed && !recovery && <Overview items={data.items}/>}
+    {data && !feedback && !completed && !recovery && <>
+      <Operations service={data.service} items={data.items} full={operations} />
+      {!operations && <Overview items={data.items}/>}
+    </>}
     <section className="card imports" aria-labelledby="history-title">
     <div className="card-heading"><Icon name="history" size={20} /><h2 id="history-title">{recovery ? 'Imports to review' : completed ? 'Completed imports' : 'Import history'}</h2></div>
     {feedback || (data && (data.total === 0 ?
@@ -70,12 +77,16 @@ export function History({ revision, workspaceId, completed = false, recovery = f
         </div>}
         {!matches.length && <p className="notice" role="status">No imports match these filters.</p>}
         <div className="list-header history-grid" aria-hidden="true">
-          <span>File</span><span>Records</span><span>Status</span><span>Uploaded</span>
+          <span>Import</span><span>Records</span><span>Status</span><span>Uploaded</span>
         </div>
         {matches.slice(page,page+8).map(item => <a href={'#/imports/' + item.id} key={item.id} className="history-grid history-row">
           <span className="file-label"><Icon name="file" /><span><strong>{item.filename}</strong>
             {analysisLabel(item) && <small>{analysisLabel(item)} · Rev {item.revision}</small>}</span></span>
-          <span>{pages(item.total)}<span className="mobile-label"> records</span></span>
+          <span className="history-volume">{pages(item.total)}<span className="mobile-label"> records</span>
+            {item.status === 'completed' && item.processor === 'reconciliation-v1' && <small>
+              <span>{item.rejected+(item.conflicts??0)+(item.duplicates??0)} outside acceptance</span>
+              <span title="Share accepted" className="mini-bar" aria-hidden="true"><i style={{width: 100*(item.processed-(item.conflicts??0)-(item.duplicates??0))/item.total+'%'}}/></span>
+            </small>}</span>
           <State item={item} />
           <Timestamp value={item.created_at} />
           <Icon name="right" size={16} />
@@ -146,7 +157,7 @@ export function NewImport({ workspaceId, destination }: { workspaceId: string; d
   return <>
     <Back />
     <div className="heading"><div><h1>New import</h1>
-      <p>Review your CSV or flat JSON data before processing.</p></div></div>
+      <p>Choose CSV or flat JSON, then apply rules in Column settings. Saved templates are never applied automatically.</p></div></div>
     <section className="card upload-card">
       <h2>Source file</h2>
       {group ? <DatasetPicker value={dataset} busy={busy} change={id => {
@@ -194,7 +205,9 @@ export function NewImport({ workspaceId, destination }: { workspaceId: string; d
         Quoted commas, line breaks and leading zeros are supported.</p>}
       {error && <Feedback message={error} />}
       <div className="upload-actions">
-        <span>Use public or synthetic data. Uploaded files stay in local storage.</span>
+        <span>Use public or synthetic data only. {import.meta.env.PROD
+          ? 'Hosted data can remain stored after access expires. Dry Bean predictions require the local demo.'
+          : 'Uploaded files stay in local storage.'}</span>
         <button className="button primary" disabled={busy || !selection} onClick={upload}>
           {busy ? 'Uploading…' : 'Upload & preview'}<Icon name="right" size={16} /></button>
       </div>
@@ -269,7 +282,7 @@ export function ImportView({ id }: { id: string }) {
     <Back />
     <div className="heading">
       <div><h1>{item.filename}</h1>
-        <p>{item.parser === 'flat-json-v1' && 'JSON · '}{size(item.byte_count)} · {pages(item.total)} records · {item.columns.length} columns</p>
+        <p>{item.parser === 'flat-json-v1' && 'JSON · '}{size(item.byte_count)} · {pages(item.total)} records · {item.columns.length} columns{done && item.revision ? ' · Revision '+item.revision : ''}</p>
       </div>
       {draft && !validation && <button className="button primary" disabled={busy} onClick={() => action('start')}>
         {busy ? 'Starting…' : 'Start processing'}<Icon name="right" size={16} /></button>}
@@ -304,8 +317,8 @@ export function ImportView({ id }: { id: string }) {
             ? 'No retries remain. Waiting for the worker to confirm the final status.'
             : 'Processing paused. The worker will retry automatically when available. No need to upload again.'}</p>}
         {item.status === 'failed' && <p>Processing stopped. Partial results cannot be downloaded.</p>}
-        {item.status === 'queued' && <p>Waiting for the local worker. You can return to history.
-          If this persists, check the local launcher.</p>}
+        {item.status === 'queued' && <p>Waiting for the {import.meta.env.PROD ? 'hosted' : 'local'} worker.
+          You can return to history. If this persists, check Operations.</p>}
         {item.error && <Feedback message={item.error} />}
       </div>}
       {done && !validation && <p className="notice">Structural processing only. Data quality has not been validated.

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { connect, ConnectionError, revoke, workspaceChanged, type Problem, type Workspace } from './api'
+import { connect, ConnectionError, paused, revoke, workspaceChanged, type Problem, type Workspace } from './api'
 import { Icon, type SymbolName } from './Icon'
 import { History, ImportView, NewImport, Timestamp } from './Imports'
 import { Datasets, Timeline } from './Monitoring'
 import { Templates } from './Templates'
-import { Benchmark } from './Benchmark'
+import { lazy, Suspense } from 'react'
 import './monitoring.css'
-import { WorkspaceScope } from './controls'
+import { Feedback as FeedbackBanner, WorkspaceScope } from './controls'
+
+const Benchmark = lazy(() => import('./Benchmark').then(m => ({ default: m.Benchmark })))
 
 const areas = [
   ['dashboard', 'Dashboard', 'dashboard'],
@@ -16,14 +18,16 @@ const areas = [
   ['details', 'Import details', 'file'],
   ['recovery', 'Recovery & findings', 'shield'],
   ['results', 'Results & export', 'download'],
+  ['operations', 'Operations', 'pulse'],
+  ['benchmarks', 'Benchmarks', 'chart'],
 ] as const
 
 const messages: Record<Problem, string> = {
-  offline: 'The API is unreachable. Check the local server and try again.',
-  storage: 'Workspace storage is unavailable. Try again when the database is ready.',
+  offline: 'The API is unreachable. Check the connection and try again.',
+  storage: 'Workspace storage is unavailable. Wait for the database to reconnect, then try again.',
   expired: 'This session has expired or was revoked. Start a new workspace to continue.',
   changed: workspaceChanged,
-  cookies: 'Allow cookies for this local site, then try again to keep your workspace open.',
+  cookies: 'Allow cookies for this site, then try again to keep your workspace open.',
   unexpected: 'We could not verify this workspace. Please try again.',
 }
 
@@ -35,16 +39,19 @@ function Navigation({ close, active }: { close: () => void; active: string }) {
     </div>
     <nav aria-label="Workspace">
       <p className="section-label">Workspace</p>
-      {areas.map(([slug, label, icon]) => slug !== 'details' || active === 'details' ?
+      {areas.slice(0,-2).map(([slug, label, icon]) => slug !== 'details' || active === 'details' ?
         <a key={slug} href={slug === 'details' ? location.hash : '#/' + slug} onClick={close} aria-current={active === slug ? 'page' : undefined}><Icon name={icon} />{label}</a> :
         null)}
+      <p className="section-label">Insights</p>
+      {areas.slice(-2).map(([slug,label,icon]) => <a key={slug} href={'#/'+slug} onClick={close}
+        aria-current={active === slug ? 'page' : undefined}><Icon name={icon} />{label}</a>)}
     </nav>
     <div className="side-bottom">
-      <a href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer">
-        <Icon name="book" />API documentation<Icon name="arrow" size={16} />
+      <a href={import.meta.env.PROD ? '/openapi.json' : 'http://127.0.0.1:8000/docs'} target="_blank" rel="noreferrer">
+        <Icon name="book" />{import.meta.env.PROD ? 'API schema' : 'API documentation'}<Icon name="arrow" size={16} />
       </a>
       <div className="local"><span><Icon name="database" size={19} /></span>
-        <div>Local environment<small>PostgreSQL 18</small></div>
+        <div>{import.meta.env.PROD ? 'Hosted demo' : 'Local environment'}<small>PostgreSQL 18</small></div>
       </div>
     </div>
   </>
@@ -102,12 +109,14 @@ function WorkspaceInfo({ session, end }: { session: Workspace; end: () => void }
 
 export function App() {
   const [route, setRoute] = useState(location.hash)
+  const previous = useRef(location.hash)
   const [revision, setRevision] = useState(0)
   const detailId = /^#\/imports\/([\da-f-]{36})$/.exec(route)?.[1]
   const dataset = /^#\/datasets\/([\da-f-]{36})$/.exec(route)?.[1]
   const destination = /^#\/new\/([\da-f-]{36})$/.exec(route)?.[1]
   const active = detailId ? 'details' : route === '#/new' || destination ? 'new' : route === '#/results' ? 'results'
     : dataset || route === '#/datasets' ? 'datasets' : route === '#/templates' ? 'templates'
+    : route === '#/benchmarks' ? 'benchmarks' : route === '#/operations' ? 'operations'
     : route === '#/recovery' ? 'recovery' : 'dashboard'
   const title = areas.find(([name]) => active === name)?.[1]
   const [workspace, setWorkspace] = useState<Workspace>()
@@ -150,6 +159,12 @@ export function App() {
   useEffect(() => {
     void update('start')
     const navigate = () => {
+      if (location.hash !== previous.current && document.querySelector('.repair-page[data-unsaved]') &&
+        !window.confirm('Leave this import and discard unsaved repair selections and edits?')) {
+        window.history.replaceState(null,'',location.pathname+location.search+previous.current)
+        return
+      }
+      previous.current = location.hash
       setRoute(location.hash)
       window.scrollTo(0, 0)
       document.getElementById('main')?.focus({ preventScroll: true })
@@ -166,7 +181,7 @@ export function App() {
   useEffect(() => {
     if (!workspace || ended || problem === 'expired') return
     const check = () => {
-      if (!document.hidden) void update('refresh', true)
+        if (!paused()) void update('refresh', true)
     }
     const timer = window.setInterval(check, 30000)
     document.addEventListener('visibilitychange', check)
@@ -193,20 +208,21 @@ export function App() {
           onClick={() => setCollapsed(!collapsed)}><Icon name="panel" size={19} /></button>
         <button className="icon mobile" aria-label="Open navigation" onClick={() => drawer.current?.showModal()}>
           <Icon name="menu" size={21} /></button>
-        <div className="crumb"><span>Workspace</span><Icon name="right" size={14} />{title}</div>
+        <div className="crumb"><a href="#/dashboard">Workspace</a><Icon name="right" size={14} />{title}</div>
         <span role="status" className="connection" data-online={state === 'Connected'}>{state}</span>
       </header>
       <main id="main" tabIndex={-1}>
         <WorkspaceScope.Provider value={workspace?.id}>
         {active === 'dashboard' && <div className="heading">
-          <div><h1>Dashboard</h1><p>Monitor your imports and workspace activity.</p></div>
-          {workspace && !problem && <div className="actions">
+          <div><h1>Dashboard</h1><p>Review current outcomes and prioritize imports that need attention.</p></div>
+          {workspace && <div className="actions">
             <button className="button" disabled={busy} onClick={() => update('refresh')}>
               <Icon name="refresh" size={16} />Refresh</button>
             <a href="#/new" className="button primary"><Icon name="upload" size={16} />New import</a>
           </div>}
         </div>}
-        {problem || ended || !workspace ?
+        {workspace && problem && <FeedbackBanner message={messages[problem]} />}
+        {ended || !workspace ?
           <section className="card empty feedback" role={problem ? 'alert' : 'status'}>
             <Icon name={busy ? 'refresh' : restart ? 'shield' : 'alert'} size={30} />
             <h2>{busy ? 'Connecting to your workspace…' : restart ? 'Session ended' : 'Connection unavailable'}</h2>
@@ -224,7 +240,13 @@ export function App() {
           dataset ? <Timeline key={workspace.id + dataset} id={dataset} /> :
           active === 'datasets' ? <Datasets key={workspace.id} /> :
           active === 'templates' ? <Templates key={workspace.id} /> :
-          active === 'recovery' ? <>
+          active === 'benchmarks' ? <>
+            <div className="heading"><div><h1>Benchmarks</h1><p>Offline experiments · Public and synthetic data</p></div></div>
+            <Suspense fallback={<p role="status" className="waiting">Loading evidence…</p>}><Benchmark expanded /></Suspense>
+          </> : active === 'operations' ? <>
+            <div className="heading"><div><h1>Operations</h1><p>Import processing and recovery in this workspace</p></div></div>
+            <History key={'ops'+workspace.id} workspaceId={workspace.id} revision={revision} operations />
+          </> : active === 'recovery' ? <>
             <div className="heading"><div><h1>Recovery &amp; findings</h1>
               <p>Review interruptions, retries, conflicts, invalid records and previous corrections.</p></div></div>
             <History key={'recovery' + workspace.id} workspaceId={workspace.id} revision={revision} recovery />
@@ -234,7 +256,7 @@ export function App() {
             <History key={'results' + workspace.id} workspaceId={workspace.id} revision={revision} completed />
           </> : <>
             <History key={workspace.id} workspaceId={workspace.id} revision={revision} />
-            <Benchmark />
+            <a className="offline-link text-link" href="#/benchmarks"><Icon name="chart"/>Benchmark evidence · Offline evaluation <Icon name="right" size={16}/></a>
             <WorkspaceInfo session={workspace} end={() => update('end')} />
           </>}
         </WorkspaceScope.Provider>

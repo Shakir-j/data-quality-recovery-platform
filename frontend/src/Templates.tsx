@@ -71,7 +71,7 @@ export function Templates() {
     setBusy(true)
     try {
       await request(path,'POST',{file, key: crypto.randomUUID()})
-      setMessage('Template available in this workspace.')
+      setMessage('Template saved to the library. Open a draft and choose Use a rule template, then Apply rules to draft.')
       retry()
     } catch (e) { setError(problemText(e)) } finally { setBusy(false) }
   }
@@ -98,9 +98,11 @@ export function Templates() {
   </div>
 }
 
-function Check({url, apply}: {url: string; apply?: (config: Config) => void}) {
+type Apply = (config: Config) => void
+type CopyNotice = (label: string, config: Config) => void
+
+function Check({url, apply, copied}: {url: string; apply?: Apply; copied?: CopyNotice}) {
   const {data, feedback} = useData<Preview>(url)
-  const [applied, setApplied] = useState(false)
   if (!data || feedback) return feedback
   if (!data.label) return <p className="support">First delivery. No earlier completed schema to check.</p>
   const config = data.config
@@ -111,13 +113,12 @@ function Check({url, apply}: {url: string; apply?: (config: Config) => void}) {
     {config && apply ? <>
       <details><summary>Preview matching rules</summary><Saved config={config} /></details>
       <p className="support">Applying replaces the settings in this editor. Review before processing.</p>
-      <button type="button" className="button" onClick={() => { apply(config); setApplied(true) }}>Apply rules to draft</button>
-      {applied && <p role="status">Rules copied. Review the draft below.</p>}
+      <button type="button" className="button primary" onClick={() => { apply(config); copied?.(data.label!,config) }}>Apply rules to draft</button>
     </> : !config && <p className="notice">Headers differ. Rules cannot be copied. Review the fields individually or correct the source.</p>}
   </div>
 }
 
-function SelectRules({path, apply}: {path: string; apply: (config: Config) => void}) {
+function SelectRules({path, apply, copied}: {path: string; apply: Apply; copied?: CopyNotice}) {
   const {data, feedback} = useData<Contract[]>(useCatalog('/templates'))
   const [index, setIndex] = useState('')
   if (!data || feedback) return feedback
@@ -127,16 +128,16 @@ function SelectRules({path, apply}: {path: string; apply: (config: Config) => vo
     <label>Rule template<select value={index} onChange={e => setIndex(e.target.value)}>
       <option value="">Select a version</option>
       {data.map((c,i) => <option key={i} value={i}>{caption(c)}</option>)}</select></label>
-    {selected && <Check key={index} url={path+'/drift?'+new URLSearchParams({name:selected.name,version:String(selected.version)})} apply={apply} />}
+    {selected && <Check key={index} copied={copied} url={path+'/drift?'+new URLSearchParams({name:selected.name,version:String(selected.version)})} apply={apply} />}
   </>
 }
 
-export function RuleCheck({path, dataset, apply}: {path: string; dataset?: string; apply?: (config: Config) => void}) {
+export function RuleCheck({path, dataset, apply, copied}: {path: string; dataset?: string; apply?: Apply; copied?: CopyNotice}) {
   const [open, setOpen] = useState(false)
   return <div className="monitor inset">
     {apply && <button type="button" className="text-link" aria-expanded={open} onClick={() => setOpen(!open)}>
       {open ? 'Close template picker' : 'Use a rule template'}</button>}
-    {open && apply ? <SelectRules path={path} apply={apply} /> :
-      dataset && <Check url={path+'/drift'} apply={apply} />}
+    {open && apply ? <SelectRules path={path} apply={apply} copied={copied} /> :
+      dataset && <Check url={path+'/drift'} apply={apply} copied={copied} />}
   </div>
 }

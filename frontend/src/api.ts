@@ -1,4 +1,12 @@
 export type Workspace = { id: string; created_at: string; expires_at: string }
+
+let activeUntil = Date.now() + 120000
+if (import.meta.env.PROD) {
+  for (const event of ['pointerdown', 'keydown', 'visibilitychange', 'wheel']) {
+    document.addEventListener(event, () => { activeUntil = Date.now() + 120000 }, { passive: true })
+  }
+}
+export const paused = () => document.hidden || (import.meta.env.PROD && Date.now() > activeUntil)
 export type Problem = 'storage' | 'offline' | 'expired' | 'unexpected' | 'cookies' | 'changed'
 
 export class ConnectionError extends Error {
@@ -7,7 +15,7 @@ export class ConnectionError extends Error {
 
 export async function request(path: string, method = 'GET', upload?: { file: File; key: string }, json?: object, receipt?: string): Promise<Response> {
   const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), upload ? 30000 : 10000)
+  const timer = window.setTimeout(() => controller.abort(), import.meta.env.PROD ? 90000 : upload ? 30000 : 10000)
   try {
     const response = await fetch('/api/v1' + path, {
       method,
@@ -67,11 +75,12 @@ export function problemText(error: unknown) {
   if (error instanceof ApiError) return error.message
   if (error instanceof ConnectionError && error.problem === 'changed') return workspaceChanged
   if (error instanceof ConnectionError && error.problem === 'expired') return 'Session expired. Reload to open a new workspace.'
-  return 'Connection lost. Check the local services and try again.'
+  return 'Connection lost. Check the connection and try again.'
 }
 
 export type ImportItem = {
   processor?: string; duplicates?: number; conflicts?: number; revision?: number
+  completed_at?: string | null; finding_count?: number | null
   analysis_status?: string | null; flagged?: number | null; insufficient?: boolean
   id: string; filename: string; created_at: string; byte_count: number; total: number
   status: 'preview' | 'queued' | 'running' | 'interrupted' | 'completed' | 'failed'

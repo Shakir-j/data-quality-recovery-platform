@@ -83,15 +83,34 @@ export function Datasets() {
 
 export function Findings({items}: {items: Finding[]}) {
   if (!items.length) return <p className="support">No differences flagged by the available checks.</p>
-  return <div className="signals">{items.map((f, i) => <div key={i} data-level={f.severity}>
-    <span>{f.severity} · {f.source}</span><strong>{f.field} · {f.explanation}</strong>
-    <p>{f.previous} → {f.current}</p><p>{f.action}</p>
-  </div>)}</div>
+  const groups = new Map<string,Finding[]>()
+  for (const f of items) {
+    const kind = f.source === 'Declared' || f.source === 'Header' ? 'Schema changes'
+      : /Median shift|Category mix/.test(f.explanation) ? 'Distribution shifts'
+      : /percentage points| up .* points/.test(f.explanation) ? 'Quality deterioration'
+      : 'Investigate source'
+    const label = kind+' · '+f.severity
+    groups.set(label,[...(groups.get(label) ?? []), f])
+  }
+  return <div className="signals">{Array.from(groups, ([label,rows]) =>
+    <details key={label} open={rows.length <= 2 || rows[0]!.severity === 'critical'}>
+      <summary>{label} ({rows.length}) · {Array.from(new Set(rows.map(f=>f.field))).slice(0,3).join(', ')}
+        {new Set(rows.map(f=>f.field)).size>3 && ' …'}</summary>
+      {rows.map((f,i)=><div key={i} className="signal">
+        <strong>{f.field} · {f.explanation}</strong><span>{f.previous} → {f.current}</span><p>{f.action}</p>
+      </div>)}
+    </details>)}</div>
 }
 
 function ReportView({report}: {report: Report}) {
+  const acceptance = report.changes.find(c=>c.name==='Accepted %')?.delta
+  const incompatible = report.note.includes('Different contracts')
   return <>
-    <p className="support">{report.note}</p>
+    {incompatible ? <p className="notice"><strong>Schema comparison only.</strong> The validation or identity rules differ.
+      Choose a matching baseline to compare rates and distributions.</p> : <p className="support">{report.note}</p>}
+    {acceptance != null && acceptance !== 0 && <p className={'movement '+(acceptance>0?'better':'worse')}>
+      {acceptance>0 ? 'Acceptance recovery' : 'Acceptance deterioration'} · {acceptance>0?'+':''}{number(acceptance)} percentage points
+      <small>Observed R1 change. Distribution shifts are advisory.</small></p>}
     {!!report.prior && <Findings items={report.findings} />}
     {!!report.changes.length && <>
       <div className="scroll" tabIndex={0} role="region" aria-label="Source metric changes">
@@ -106,6 +125,7 @@ function ReportView({report}: {report: Report}) {
     {!!report.fields.length && <details><summary>Field profiles · baseline → selected</summary>
       <p className="support">Completeness uses rows with the expected width. Distinct and numeric summaries use non-missing, parseable values.
         A count of 512+ means more than 512 distinct values. The exact count is unavailable. IQR is the middle 50% spread.</p>
+      <Profiles fields={report.fields}/>
       <div className="scroll" tabIndex={0} role="region" aria-label="Field comparisons">
         <table><thead><tr><th>Field</th><th>Complete</th><th>Distinct</th><th>Type errors</th><th>Median</th><th>IQR</th></tr></thead>
           <tbody>{report.fields.map(({name, previous:a, current:b}) => <tr key={name}><th>{name}</th>
@@ -115,6 +135,22 @@ function ReportView({report}: {report: Report}) {
       </div>
     </details>}
   </>
+}
+
+function Profiles({fields}: {fields:Report['fields']}) {
+  const [index, choose] = useState(0)
+  const field = fields[index] ?? fields[0]!
+  const pair = [field.previous,field.current]
+  return <div className="profiles">
+    <label>Compare field<select value={index} onChange={e=>choose(Number(e.target.value))}>
+      {fields.map((f,i)=><option key={f.name} value={i}>{f.name}</option>)}</select></label>
+    {pair.map((p,i)=><div key={i}><strong>{i?'Selected':'Baseline'}</strong>
+      <p>Complete · {rate(p.rows-p.missing,p.rows)}</p>
+      {!!p.rows && <meter min={0} max={p.rows} value={p.rows-p.missing} aria-label={'Completeness '+(i?'selected':'baseline')}/>}
+      {p.iqr !== null && <><p>Median {number(p.median)} · IQR {number(p.iqr)}</p>
+        <meter aria-label={'Interquartile range '+(i?'selected':'baseline')} min={0} max={Math.max(...pair.map(q=>q.iqr??0))||1} value={p.iqr}/></>}
+    </div>)}
+  </div>
 }
 
 function Compare({path, old, current, index}: {path: string; old: Entry[]; current: Entry; index: number}) {
@@ -160,28 +196,57 @@ function LocalReport({path}: {path: string}) {
   return feedback ?? (data && <ReportView report={data} />)
 }
 
-const metrics = ['Records', 'Acceptance %', 'Missing %', 'Duplicates %', 'Conflicts %']
+const metrics = ['Records', 'Acceptance %', 'Missing %', 'Duplicates %', 'Conflicts %', 'Validation pass %']
 function value(m: Counts, index: number) {
   if (!index) return m.total
+  if (index === 5) return 100*(m.total-m.invalid)/m.total
   if (index === 2) return m.cells ? 100*m.missing/m.cells : null
   return 100*(index === 1 ? m.accepted : index === 3 ? m.duplicates : m.conflicts)/m.total
 }
 
 function Trends({rows, selected}: {rows: Entry[]; selected: Entry}) {
   const [metric, setMetric] = useState(1)
-  const same = rows.filter(r => r.contract === selected.contract)
+  const same = rows.filter(r => r.source && r.contract === selected.contract)
   const max = metric ? 100 : Math.max(...same.map(r => r.total))
   return <>
     <div className="tools"><label>Source trend<select value={metric} onChange={e => setMetric(Number(e.target.value))}>
       {metrics.map((m,i) => <option key={m} value={i}>{m}</option>)}</select></label>
       <span>Matching contracts through this delivery · R1</span></div>
+    {rows.length !== same.length && <p className="scope">{rows.length-same.length} gap{rows.length-same.length === 1 ? '' : 's'} · unfinished imports or different rules.
+      Each position is one import in upload order.</p>}
     {same.length < 2 ? <p className="support">Two comparable deliveries are needed for a trend.</p> :
-      same.map(r => {
-        const v = value(r.source!, metric)
-        return <div className="trend" key={r.id}><span>#{rows.indexOf(r)+1} {r.filename}</span>
-          <div aria-hidden="true"><div style={{width: (v ?? 0)*100/max+'%'}} /></div><strong>{number(v)}{metric && v !== null ? '%' : ''}</strong></div>
-      })}
+      <TrendChart key={metric+selected.id} rows={rows} selected={selected} metric={metric} max={max}/>}
+
   </>
+}
+
+function TrendChart({rows,selected,metric,max}: {rows:Entry[]; selected:Entry;metric:number;max:number}) {
+  const [focus,setFocus] = useState(rows.length-1)
+  const points = rows.map((r,i)=>{
+    const n = r.source && r.contract===selected.contract ? value(r.source,metric) : null
+    return {x:40+520*i/(rows.length-1),y:130-110*(n??0)/max,n,
+      label:n===null?'Gap':number(n)+(metric?'%':'')}
+  })
+  return <div className="timeline-chart">
+    <div className="chart-readout" aria-live="polite">{rows[focus]?.filename} · {metrics[metric]} · <b>{points[focus]?.label}</b></div>
+    <div className="scroll" role="region" aria-label="Trend by upload order" tabIndex={0}>
+      <svg viewBox="0 0 600 164" role="img" aria-label={metrics[metric]+' by import order. Exact values follow.'}>
+        {[20,75,130].map(y=><path key={y} d={'M40 '+y+' H560'} stroke="#dce4eb" />)}
+        {points.map(({x,y,n,label},i)=>{
+          const prior=points[i-1]
+          return <g key={rows[i]!.id} onMouseEnter={()=>setFocus(i)} onClick={()=>setFocus(i)}>
+            {prior && prior.n!==null && n!==null && <line x1={prior.x} y1={prior.y} x2={x} y2={y} stroke="var(--teal)" strokeWidth={2}/>}
+            {n===null ? <text x={x} y={80}>×</text> : <circle cx={x} cy={y} r={i===focus?6:4} fill="var(--teal)" stroke="white"/>}
+            {points.length<=9 && <text x={x} y={y-9}>{label}</text>}
+            <text x={x} y={151}>{i+1}</text>
+            <rect x={x-12} width={24} height={154} fill="transparent"><title>{rows[i]!.filename+' · '+label}</title></rect>
+          </g>
+        })}
+      </svg>
+    </div>
+    <div className="trend-list">{points.map((p,i)=><button key={i} aria-pressed={i===focus} title={rows[i]!.filename}
+      onFocus={()=>setFocus(i)} onClick={()=>setFocus(i)}>{i+1} · {p.label}</button>)}</div>
+  </div>
 }
 
 function HistoryTable({items}: {items: Entry[]}) {
@@ -220,7 +285,7 @@ export function Timeline({id}: {id: string}) {
         {rows.map((r,i) => <option key={r.id} value={r.id}>#{i+1} {title(r)}</option>)}</select></label>
         <button className="button" onClick={() => exportBaseline(data.name, row)}>Export baseline</button></div>
       <p className="support">Baseline files include the dataset name, timestamp, rule digest and source counts. Keep them private.</p>
-      <Trends rows={rows.slice(0,index+1)} selected={row} />
+      <Trends rows={data.items.slice(0,data.items.indexOf(row)+1)} selected={row} />
       <h2 className="divider">What changed?</h2>
       <Compare key={row.id} path={path} old={rows.slice(0,index)} current={row} index={index} />
     </section> : <p className="card">Complete an import to establish a source baseline. Add the next file to compare deliveries.</p>}

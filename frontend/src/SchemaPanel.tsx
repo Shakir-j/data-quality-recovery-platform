@@ -22,7 +22,7 @@ type Column = {
 }
 type Suggestion = Column & { reason: string; examples: string[] }
 export type Config = { business_key?: number[]; columns: Column[]; comparisons: Comparison[] }
-type Review = { dataset_id?: string; reconciliation?: boolean; config_digest: string | null; config: Config | null; frozen: boolean
+type Review = { dataset_id?: string; dataset_name?: string; compatible?: {label:string; digest:string}[]; reconciliation?: boolean; config_digest: string | null; config: Config | null; frozen: boolean
   sample_size: number; skipped: number; suggestions: Suggestion[] }
 
 function numeric(kind: Kind) {
@@ -250,18 +250,32 @@ function Editor({ path, review, started }: { path: string; review: Review; start
     business_key: review.reconciliation ? [] : undefined,
     columns: review.suggestions.map(({name, kind, format}) => ({name, kind, format})), comparisons: [],
   })
+  const [origin, setOrigin] = useState<{label:string; config:Config}>({
+    label:review.config ? 'Saved draft' : 'Inferred defaults', config,
+  })
+  const [ack, setAck] = useState(false)
   const [token, setToken] = useState(review.config_digest)
   const [editing, setEditing] = useState(!review.config)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState('')
 
+  const compatible = review.compatible ?? []
+  const mandatory = config.columns.filter((c,i)=>c.required || config.business_key?.includes(i)).length
+  const constrained = config.columns.filter(c => c.allowed?.length || c.minimum != null || c.maximum != null ||
+    c.min_length != null || c.max_length != null || c.precision != null || c.scale != null).length
+  const permissive = !mandatory && !constrained && !config.comparisons.length
+  const modified = JSON.stringify(config) !== JSON.stringify(origin.config)
+  const matched = !editing && compatible.find(t=>t.digest===token)
+  const bypass = !!compatible.length && !matched && !editing
+  const confirmRules = !editing && (permissive || bypass)
   const [notices, setNotices] = useState<string[]>([])
   const heading = useRef<HTMLHeadingElement>(null)
   const problem = config.columns.map(integerProblem).find(Boolean)
   const blocked = editing && (!!problem || config.comparisons.some(rule => comparisonProblem(rule, config.columns)))
   function switchView(edit: boolean) {
     setEditing(edit)
+    setAck(false)
     setSearch('')
     setError('')
     // The action buttons sit below up to 64 columns. Start each review at the heading.
@@ -271,7 +285,7 @@ function Editor({ path, review, started }: { path: string; review: Review; start
     })
   }
   async function submit() {
-    if (busy || blocked) return
+    if (busy || blocked || (confirmRules && !ack)) return
     setError('')
     setBusy(true)
     try {
@@ -280,6 +294,8 @@ function Editor({ path, review, started }: { path: string; review: Review; start
           markers: c.markers?.filter(Boolean), allowed: c.allowed?.filter(Boolean) })) }
         const saved = await (await request(path + '/schema', 'PUT', undefined,
           { config_digest: token, config: clean })).json()
+        // Normalize default values from the server without losing the copy/edit distinction.
+        if (!modified) setOrigin({...origin, config:saved.config})
         setToken(saved.config_digest)
         setConfig(saved.config)
         switchView(false)
@@ -299,8 +315,16 @@ function Editor({ path, review, started }: { path: string; review: Review; start
     <fieldset disabled={busy}>
       <div className="card-heading"><h2 ref={heading} tabIndex={-1}>{editing ? 'Column settings' : 'Review schema'}</h2>
         <span>{config.columns.length} columns</span></div>
+      <div className="rule-state" aria-live="polite">
+        <strong>{origin.label}{modified && ' · Modified'}</strong>
+        <span>{mandatory} mandatory including {config.business_key?.length ?? 0} key field{config.business_key?.length === 1 ? '' : 's'} · {constrained} with limits or categories · {config.comparisons.length} comparison{config.comparisons.length === 1 ? '' : 's'}</span>
+        {matched ? <span>Saved settings match {matched.label}.</span> :
+          compatible.length > 0 && <span>{compatible.length} compatible template version{compatible.length === 1 ? '' : 's'} available · {compatible[0]!.label}</span>}
+        {origin.label.startsWith('Copied') && <span>Rules copied into this draft. Review any changes before processing.</span>}
+      </div>
       {editing ? <>
-        {review.reconciliation && <RuleCheck path={path} dataset={review.dataset_id} apply={next => {
+        {review.reconciliation && <RuleCheck path={path} dataset={review.dataset_id}
+          copied={(label,next)=>setOrigin({label:'Copied from '+label,config:next})} apply={next => {
           setConfig(next); setSearch(''); setNotices([]); setError('')
         }} />}
         <Identity config={config} change={business_key => { setConfig({ ...config, business_key }); setError('') }} />
@@ -333,13 +357,19 @@ function Editor({ path, review, started }: { path: string; review: Review; start
         <Saved config={config} />
         {review.dataset_id && <RuleCheck key={token} path={path} dataset={review.dataset_id} />}
         {review.reconciliation && <SaveRules config={config} />}
+        {confirmRules && <div className="rule-change">
+          {bypass && <p>No compatible template matches this draft. Saving a template does not apply it. Edit the schema to copy one.</p>}
+          {permissive && <p>All fields are optional. Types and formats still apply, but missing values can pass.</p>}
+          <label className="check"><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>
+            Use these settings intentionally</label>
+        </div>}
         <p className="notice">Saved. Starting freezes these rules. To change them later, upload a new file.</p>
       </>}
       {(problem || error) && <Feedback message={problem || error} />}
       <div className="schema-actions">
         {!editing && <button type="button" className="button"
           onClick={() => switchView(true)}>Edit schema</button>}
-        <button className="button primary" type="submit" disabled={blocked}>{busy ? 'Working…' :
+        <button className="button primary" type="submit" disabled={blocked || (confirmRules && !ack)}>{busy ? 'Working…' :
           editing ? 'Save & review schema' : 'Confirm & start processing'}</button>
       </div>
     </fieldset>
@@ -351,7 +381,8 @@ export function SchemaPanel({ path, draft, started }: { path: string; draft: boo
   if (feedback || !data) return feedback
   if (data.frozen !== !draft) return <Feedback message="Import state changed. Reload to see the latest status." />
   return <>
-    {data.dataset_id && <p className="dataset-link"><a className="text-link" href={'#/datasets/'+data.dataset_id}>View dataset history →</a></p>}
+    <p className="dataset-link">{data.dataset_id ? <a className="text-link" href={'#/datasets/'+data.dataset_id}>
+      {data.dataset_name && data.dataset_name+' · '}View dataset history →</a> : 'Independent import'}</p>
     <Editor review={data} path={path} started={started} />
   </>
 }

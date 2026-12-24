@@ -32,8 +32,8 @@ export function CorrectionHistory({ path, names, base, refresh, revision }: {
   const { data, feedback } = useData<Receipt[]>(path)
   const [expanded, setExpanded] = useState<number>()
   return <section className="card validation-list" id="corrections" tabIndex={-1}>
-    <div className="card-heading"><h2>Correction history</h2><span>Open a receipt to review or reverse it</span></div>
-    {feedback || data?.map(entry => <details className="affected correction" key={entry.revision}
+    <div className="card-heading"><h2>Correction history</h2><span>Latest first · Open a receipt for evidence and reversal checks</span></div>
+    {feedback || data?.toSorted((a,b)=>b.revision-a.revision).map(entry => <details className="affected correction" key={entry.revision}
       open={expanded === entry.revision} onToggle={e => {
         if (e.currentTarget.open) setExpanded(entry.revision)
         else setExpanded(n => n === entry.revision ? undefined : n)
@@ -42,6 +42,9 @@ export function CorrectionHistory({ path, names, base, refresh, revision }: {
         'Record '+entry.ordinal+' · '+entry.outcome} · {entry.method}
         {entry.reverses && ' of R'+entry.reverses}{entry.reversed_by && ' · Reversed in R'+entry.reversed_by}</summary>
       {expanded === entry.revision && <>
+        <p className="scope">{entry.reverses ? 'Reversal receipt. It cannot be reversed again.' :
+          entry.reversed_by ? 'Already reversed. Original changes remain visible.' :
+          'Preview checks whether later edits or dependent records prevent a safe reversal.'}</p>
         <time dateTime={entry.approved_at}>{new Date(entry.approved_at).toLocaleString()}</time>
         {entry.count > 1 ? <Audit path={base+'/repairs/history/'+entry.revision} names={names} /> :
           <Comparison entry={entry as Change} names={names} />}

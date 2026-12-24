@@ -108,7 +108,9 @@ test('history errors do not look like an empty workspace', async () => {
 test('history uses the same unambiguous local date format as workspace details', async () => {
   transport().mockResolvedValueOnce(Response.json({ items: [completed], total: 1 }))
   render(<History revision={0} workspaceId={workspaceId} />)
-  const time = (await screen.findByRole('link')).querySelector('time')
+  const link = await screen.findByRole('link', { name: new RegExp(completed.filename) })
+  expect(link.getAttribute('href')).toBe('#/imports/'+completed.id)
+  const time = link.querySelector('time')
   expect(time?.dateTime).toBe(completed.created_at)
   expect(time?.textContent).toMatch(/\d+ Dec 2026.*\d+:\d+/)
 })

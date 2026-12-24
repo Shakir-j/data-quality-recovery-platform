@@ -1,4 +1,6 @@
 const paths = {
+  pulse: 'M2 12h5l3-8 4 16 3-8h5',
+  chart: 'M4 3v17h17M8 15v-4m5 4V5m5 10V8',
   dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   upload: 'M12 16V3m-5 5 5-5 5 5M3 14v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5',
   file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h5',

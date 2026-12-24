@@ -20,10 +20,13 @@ export function Overview({ items }: { items: ImportItem[] }) {
   const counts = [total-dup-conflict-invalid,dup,conflict,invalid]
   if (!items.length) return null
   const rate = (count: number) => total ? pages(Math.round(10000 * count / total) / 100) + '%' : '—'
+  const issues = invalid+conflict+dup
+  const findings = sum(r => r.finding_count ?? 0)
+  const changes = sum(r => (r.revision ?? 1)-1)
   const metrics = [
     ['Total imports', pages(items.length), population.length + ' reconciled', 'file'],
-    ['Records processed', pages(total), 'Completed reconciliations', 'database'],
-    ['Accepted', pages(counts[0]!), total ? rate(counts[0]!) + ' of records' : 'Awaiting results', 'check'],
+    ['Records processed', pages(total), 'Latest completed revisions', 'database'],
+    ['Accepted', pages(counts[0]!), total ? rate(counts[0]!) + ' acceptance rate' : 'Awaiting results', 'check'],
     ['Validation pass rate', rate(total - invalid), pages(total - invalid) + ' passed validation', 'shield'],
   ] as const
   return <section className="card overview" aria-label="Workspace quality">
@@ -33,14 +36,25 @@ export function Overview({ items }: { items: ImportItem[] }) {
     <div className="balance">
       <h2>Record outcomes</h2>
       {total ? <>
-        <Distribution counts={counts} />
-        <div className="legend">{['Accepted','Duplicates','Conflicts','Invalid'].map((s,i) =>
-          <span key={s}>{s} <strong>{i ? pages(counts[i]!) : pages(counts[0]!)+' rows'}</strong></span>)}</div>
-        <p className="scope">Latest revisions only. Duplicates and conflicts passed validation.</p>
+        <div className="outcome-chart">
+          <div className="outcome-ring" aria-hidden="true">
+            <svg viewBox="0 0 100 100">{counts.map((n,i) => n > 0 && <circle key={i} cx="50" cy="50" r="43"
+              pathLength="100" strokeDasharray={n*100/total+' 100'}
+              strokeDashoffset={-100*counts.slice(0,i).reduce((a,b)=>a+b,0)/total} />)}</svg>
+            <span>{rate(counts[0]!)}<small>accepted</small></span>
+          </div>
+          <div className="outcome-legend">{['Accepted','Duplicates','Conflicts','Invalid'].map((s,i) =>
+            <div key={s}><span>{s}</span><b>{pages(counts[i]!)}{!i && ' rows'}</b><span>{rate(counts[i]!)}</span></div>)}</div>
+        </div>
+        <p className="scope">Duplicates and conflicts passed validation. Only unique, valid records are accepted.</p>
       </> : <p className="scope">Complete a reconciliation import to see quality metrics.</p>}
     </div>
     <div className="activity">
       <h2>Review activity</h2>
+      <a className="priority" href={issues ? '#/recovery' : '#/results'}>
+        <span><strong>{pages(issues)}</strong> outside acceptance</span><Icon name="right" size={17}/></a>
+      <div className="review-totals">{population.every(r=>r.finding_count != null) && <span>{pages(findings)} findings</span>}
+        <span>{changes} corrections or reversals</span></div>
       <p><strong>{runs.length ? pages(runs.reduce((n,r) => n+(r.flagged ?? 0),0)) : '—'}</strong> advisory flags</p>
       <span>{runs.length} of {population.length} {population.length === 1 ? 'import' : 'imports'} scored · primary method</span>
       {recovering.length ? <a href="#/recovery" className="text-link">{recovering.length} interrupted, retried or failed →</a>
