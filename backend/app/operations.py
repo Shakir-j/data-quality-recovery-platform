@@ -11,6 +11,14 @@ STALE = 20
 NAME = "dqp-import-worker-v1"
 
 
+def notify_on_commit(request, db):
+    # A client can disconnect before response delivery. Never wake before the
+    # job is visible, and never depend on sending the HTTP acknowledgement.
+    runner = getattr(request.app.state, "runner", None)
+    if runner is not None:
+        sa.event.listen(db, "after_commit", lambda session: runner.wake.set(), once=True)
+
+
 class Service(BaseModel):
     worker: Literal["recent", "busy", "stale", "unavailable", "unknown"]
 

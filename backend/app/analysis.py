@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from .database import analysis as table, jobs, workspaces, versions
+from .operations import notify_on_commit
 from .imports import completed, confirmed, definition, effective, lookup
 
 router = APIRouter(prefix="/imports/{import_id}/analysis", tags=["Analysis"])
@@ -55,6 +56,7 @@ def enqueue(request: Request, import_id: UUID, revision: int = Query(ge=1, le=10
                 status="queued", generation=retry_generation+1, attempt=0, updated_at=clock()))
         elif retry_generation >= previous["generation"]:
             raise HTTPException(409)
+        notify_on_commit(request, db)
         return state(db, key, revision)
 
 

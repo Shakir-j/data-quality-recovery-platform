@@ -58,6 +58,14 @@ def open_workspace(request: Request, response: Response) -> Workspace:
                 raise HTTPException(401)
             return Workspace.model_validate(row)
 
+        if settings.production:
+            # Global admission bound also applies across overlapping deploys. No IP tracking.
+            session.execute(sa.text("SELECT pg_advisory_xact_lock(48219077)"))
+            recent = ws.c.created_at > sa.func.clock_timestamp() - timedelta(minutes=10)
+            total, burst = session.execute(sa.select(sa.func.count(), sa.func.count().filter(recent))
+                                           .select_from(ws)).one()
+            if total >= 1000 or burst >= 20:
+                raise HTTPException(429, "DEMO_BUSY")
         token = secrets.token_urlsafe(32)
         now = session.scalar(sa.select(sa.func.now()))
         workspace = Workspace(id=uuid4(), created_at=now,

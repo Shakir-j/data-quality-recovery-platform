@@ -15,6 +15,7 @@ from sqlalchemy.exc import OperationalError, ProgrammingError, TimeoutError
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.staticfiles import StaticFiles
 
 from . import analysis, corrections, imports, monitoring, repairs, sessions
 from .csv_input import InvalidCSV
@@ -65,11 +66,12 @@ class ExportLimit:
 
 
 def create_app(settings: Settings, *, test_connection=None):
+    hosted = settings.production and test_connection is None
     @asynccontextmanager
     async def lifespan(app):
         engine = None if test_connection is not None else make_engine(settings)
-        app.state.uploads = asyncio.Semaphore(2)
-        app.state.exports = asyncio.Semaphore(2)
+        app.state.uploads = asyncio.Semaphore(1 if hosted else 2)
+        app.state.exports = asyncio.Semaphore(1 if hosted else 2)
         app.state.bean_demo = None
         if engine is not None and not settings.production and os.getenv("DQP_BEAN_ARCHIVE"):
             from .bean_demo import initialize
@@ -78,13 +80,21 @@ def create_app(settings: Settings, *, test_connection=None):
             bind=engine if engine is not None else test_connection,
             join_transaction_mode="create_savepoint",
         )
+        if hosted:
+            from .hosted import Runner
+            app.state.runner = Runner(app.state.session)
+            app.state.runner.thread.start()
         try:
             yield
         finally:
+            if hosted:
+                await asyncio.to_thread(app.state.runner.close)
             if engine is not None:
                 engine.dispose()
 
-    api = FastAPI(title="Data Quality and Recovery Platform", lifespan=lifespan)
+    api = FastAPI(title="Data Quality and Recovery Platform", lifespan=lifespan,
+                  docs_url=None if hosted else "/docs", redoc_url=None if hosted else "/redoc",
+                  redirect_slashes=not hosted)
     api.state.settings = settings
     hosts = [urlsplit(settings.origin).hostname]
     if not settings.production:
@@ -116,10 +126,17 @@ def create_app(settings: Settings, *, test_connection=None):
             except Exception as exc:
                 log.error(json.dumps({"request": request.state.request_id, "error": type(exc).__name__}))
                 response = failure(request, 500)
+        if hosted:
+            if (request.method == "POST" and request.url.path.endswith(("/start", "/analysis"))
+                    and response.status_code in (500, 503)):
+                request.app.state.runner.wake.set()
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        response.headers["Content-Security-Policy"] = ("frame-ancestors 'none'; default-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'" if hosted
+            else "frame-ancestors 'none'")
         response.headers["X-Request-ID"] = request.state.request_id
         route = request.scope.get("route")
         log.info(json.dumps({"request": request.state.request_id, "method": request.method,
@@ -128,6 +145,8 @@ def create_app(settings: Settings, *, test_connection=None):
 
     @api.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if exc.status_code == 429 and exc.detail == "DEMO_BUSY":
+            return failure(request, 429, ("DEMO_BUSY", "Demo capacity reached. Try again later."))
         if exc.status_code == 415 and exc.detail == "JSON_REQUIRED":
             return failure(request, 415, ("JSON_REQUIRED", "Send uncompressed application/json."))
         if exc.status_code == 413 and exc.detail == "EDIT_TOO_LARGE":
@@ -163,6 +182,8 @@ def create_app(settings: Settings, *, test_connection=None):
 
     @api.get(PREFIX + "/health/live", tags=["health"])
     def live() -> Health:
+        if hosted and not api.state.runner.healthy():
+            raise HTTPException(503)
         return Health(status="live")
 
     @api.get(PREFIX + "/health/ready", tags=["health"])
@@ -179,6 +200,8 @@ def create_app(settings: Settings, *, test_connection=None):
     api.include_router(repairs.router, prefix=PREFIX)
     api.include_router(analysis.router, prefix=PREFIX)
     api.include_router(monitoring.router, prefix=PREFIX)
+    if hosted:
+        api.mount("/", StaticFiles(directory="static", html=True), name="web")
     return api
 
 

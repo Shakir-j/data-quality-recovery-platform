@@ -243,7 +243,9 @@ def make_engine(settings: Settings):
     return sa.create_engine(
         settings.database, pool_pre_ping=True, pool_size=3, max_overflow=0,
         pool_timeout=3, hide_parameters=True,
-        connect_args={"connect_timeout": 3, "options": "-c statement_timeout=5000"},
+        pool_recycle=240 if settings.production else -1,
+        connect_args={"connect_timeout": 10 if settings.production else 3,
+                      "options": "-c statement_timeout=5000 -c idle_in_transaction_session_timeout=30000"},
     )
 
 

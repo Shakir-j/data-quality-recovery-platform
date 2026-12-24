@@ -187,6 +187,12 @@ def store(request, data, filename, key, expected, as_json=False, dataset_id=None
                                  .where(imports.c.workspace_id == workspace)).one()
         if count >= MAX_IMPORTS or (size or 0) + len(data) > 16 * 1024 * 1024:
             raise HTTPException(429)
+        if request.app.state.settings.production:
+            db.execute(sa.text("SELECT pg_advisory_xact_lock(48219078)"))
+            reserved = db.scalar(sa.select(sa.func.sum(imports.c.total))) or 0
+            if (reserved + total > 200_000
+                    or db.scalar(sa.text("SELECT pg_database_size(current_database())")) >= 600_000_000):
+                raise HTTPException(429, "DEMO_BUSY")
         import_id = uuid4()
         if dataset_id and not db.scalar(sa.select(datasets.c.id).where(
                 datasets.c.id == dataset_id, datasets.c.workspace_id == workspace)):
@@ -467,6 +473,8 @@ def start(request: Request, import_id: UUID, config_digest: str | None = Query(
         if item.status == "preview":
             db.execute(jobs.insert().values(workspace_id=workspace, import_id=import_id,
                                             status="queued", config_digest=config_digest))
+        if item.status in ("preview", "queued", "interrupted", "running"):
+            operations.notify_on_commit(request, db)
         return lookup(db, workspace, import_id)
 
 

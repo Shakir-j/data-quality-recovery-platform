@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -31,9 +32,17 @@ class Settings:
             raise ValueError("HTTPS is required in production")
         if mode == "local" and url.hostname not in {"localhost", "127.0.0.1"}:
             raise ValueError("Local mode requires a loopback origin")
+        host = os.environ["DQP_DB_HOST"]
+        if mode == "production":
+            if (not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", host)
+                    or "-pooler." in host or not os.environ["POSTGRES_PASSWORD"]
+                    or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?", url.netloc)):
+                raise ValueError("Use a canonical HTTPS origin and a direct database hostname")
         database = URL.create(
             "postgresql+psycopg", username=os.getenv("DQP_DB_USER", "dataquality"),
-            password=os.environ["POSTGRES_PASSWORD"], host=os.environ["DQP_DB_HOST"],
+            password=os.environ["POSTGRES_PASSWORD"], host=host,
             port=int(os.environ["DQP_DB_PORT"]), database=os.getenv("DQP_DB_NAME", "dataquality"),
+            query={"sslmode": "verify-full", "sslrootcert": os.getenv("PGSSLROOTCERT", "system")}
+            if mode == "production" else {},
         )
         return cls(database, origin, mode == "production")
