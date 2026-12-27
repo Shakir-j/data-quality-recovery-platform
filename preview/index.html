@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Explore synthetic orders, trace a quality drop and test a reversible repair in Shakir Jamal’s interactive data quality dashboard.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Data Quality and Recovery Platform · Interactive preview</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="stylesheet" href="./preview.css">
+  <script type="module" src="./preview.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#overview">Skip to dashboard</a>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#overview"><img src="./mark.svg" width="37" height="37" alt="">Data Quality and Recovery Platform</a>
+    <a class="button source" href="https://github.com/Shakir-j/data-quality-recovery-platform" target="_blank" rel="noopener noreferrer"><i data-icon="code"></i>View Source Code</a>
+    <a class="button launch" href="https://data-quality-recovery-platform.onrender.com/" target="_blank" rel="noopener noreferrer">Launch Live Application<i data-icon="external"></i></a>
+  </div>
+</header>
+<nav aria-label="Dashboard sections">
+  <div class="wrap">
+    <a href="#overview"><i data-icon="grid"></i>Overview</a>
+    <a href="#repair"><i data-icon="tool"></i>Repair</a>
+    <a href="#records"><i data-icon="list"></i>Records</a>
+    <a href="#evidence"><i data-icon="chart"></i>ML evidence</a>
+    <a href="#guide"><i data-icon="book"></i>Live app guide<span>· Allow about 1 min to wake</span></a>
+  </div>
+</nav>
+<main class="wrap">
+  <noscript>Enable JavaScript to explore this local simulation, or open the full application above.</noscript>
+  <section id="overview" aria-labelledby="title">
+    <div class="heading">
+      <h1 id="title">Order quality overview</h1>
+      <span class="tag">Interactive preview · Synthetic data</span>
+      <button id="reset" class="quiet"><i data-icon="reset"></i>Reset demo</button>
+    </div>
+    <p>Catch invalid orders, distinguish duplicates from conflicts and preview reversible repairs.</p>
+    <a class="mobile-guide" href="#guide">Live app guide · Allow about 1 min to wake ↘</a>
+    <div id="metrics" class="panel"></div>
+    <div class="charts">
+      <section class="panel">
+        <h2>Record outcomes</h2>
+        <p>Sample batch · Select an outcome to inspect records.</p>
+        <div class="breakdown">
+          <div class="ring" aria-hidden="true"><div><strong id="total"></strong>Records</div></div>
+          <div id="legend"></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="heading"><h2>Acceptance trend</h2><span class="muted">Daily orders · Separate history</span></div>
+        <div class="plot">
+          <div class="axis" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span></div>
+          <div class="graph">
+            <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 0H300 M0 50H300 M0 100H300" stroke="#d4dfe9" stroke-dasharray="4 4" fill="none" vector-effect="non-scaling-stroke"/>
+              <path id="area" fill="#0d948812"/>
+              <path id="line" stroke="#098678" stroke-width="3" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+            </svg>
+            <div id="points" role="group" aria-label="Select a delivery"></div>
+          </div>
+        </div>
+        <div id="detail" aria-live="polite"></div>
+      </section>
+    </div>
+  </section>
+
+  <section class="panel repair" id="repair" aria-labelledby="repairTitle">
+    <span class="icon"><i data-icon="tool"></i></span>
+    <div>
+      <h2 id="repairTitle">Suggested repair</h2>
+      <p>Order A4 · City · Exact match ignoring case</p>
+    </div>
+    <div class="change"><code>HYDERABAD</code><i data-icon="arrow"></i><code>Hyderabad</code></div>
+    <button class="button" id="preview">Preview repair</button>
+    <span id="notice" role="status"></span>
+  </section>
+  <dialog aria-labelledby="dialogTitle" aria-describedby="explain">
+    <form method="dialog">
+      <span class="tag">Browser simulation · Order A4</span>
+      <h2 id="dialogTitle">Review city correction</h2>
+      <p id="explain">The allowed city list has only one case-insensitive match for HYDERABAD. Using Hyderabad clears the city rule. A4 has no other order with the same key.</p>
+      <p id="impact"></p>
+      <p>Only this preview changes. You can reverse the repair or reload to start over.</p>
+      <div class="actions"><button class="quiet" autofocus>Cancel</button><button id="apply" class="button" value="apply">Apply simulated repair</button></div>
+    </form>
+  </dialog>
+  <section id="records" class="panel" aria-labelledby="recordsTitle">
+    <div class="heading">
+      <h2 id="recordsTitle">Record investigation</h2>
+      <label class="search"><i data-icon="search"></i><input type="search" placeholder="Search ID, city or #row" aria-label="Search by order ID, city or row number"></label>
+      <select id="filter" aria-label="Filter by outcome"><option value="">All outcomes</option></select>
+    </div>
+    <table>
+      <thead><tr><th>Row</th><th>Order ID</th><th>City</th><th>Amount</th><th>Outcome</th><th>Why this outcome?</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="pager"><span id="range" role="status"></span><button id="back">Previous</button><button id="next">Next</button></div>
+  </section>
+  <section id="evidence" class="panel" aria-labelledby="mlTitle">
+    <div class="heading"><h2 id="mlTitle">Machine learning evidence</h2><span class="tag">Offline results · No live inference</span></div>
+    <div class="studies">
+      <div>
+        <h3>Finding unusual observations</h3>
+        <p>Held-out data with injected anomalies. These experiments are separate from the orders above.</p>
+        <div class="selectors">
+          <select id="dataset" aria-label="Evaluation dataset"><option value="Orders">Synthetic orders</option><option value="Bikes">UCI Bike Sharing</option></select>
+          <select id="metric" aria-label="Evaluation metric"><option>Precision</option><option>Recall</option><option selected>F1 score</option></select>
+        </div>
+        <div id="scores" aria-live="polite"></div>
+        <p>Global IQR uses the middle half of all values to set bounds. Contextual IQR does this within a sales channel or hour. Isolation Forest flags observations that random splits separate quickly.</p>
+        <p>Some injections deliberately favor context. Natural errors are unlabelled. <a href="https://github.com/Shakir-j/data-quality-recovery-platform/blob/main/docs/evaluation.md">Evaluation and sources ↗</a></p>
+      </div>
+      <div>
+        <h3>Recovering missing labels</h3>
+        <p>UCI Dry Bean · Extra Trees predicted hidden varieties from six measurements. The offer threshold was 0.85.</p>
+        <div class="results"><div><strong>99.61%</strong>Precision</div><div><strong>61.66%</strong>Coverage</div></div>
+        <p>Of 2,475 masked labels, the model suggested 1,526 and abstained on 949. Reviewers would see 1,520 correct suggestions and six mistakes.</p>
+        <p>Only the supported public example is eligible for these suggestions. A human approves each change. Results do not establish accuracy on new domains.</p>
+        <a href="https://github.com/Shakir-j/data-quality-recovery-platform/blob/main/docs/transfer.md">Experiment, limitations and attribution ↗</a>
+      </div>
+    </div>
+  </section>
+  <section class="panel" id="guide">
+    <h2>Try the full application</h2>
+    <p>This preview runs in your browser and resets on reload. The full application processes real CSV and JSON imports. Free hosting may take about a minute to wake. Use public or synthetic data only.</p>
+    <ol>
+      <li>Choose <b>Launch Live Application</b> to open a new tab. Select <b>New import → CSV → Load synthetic CSV example → Upload &amp; preview</b>.</li>
+      <li>Keep the suggested types and choose only <code>order_id</code> as the business key. Save, review and confirm processing.</li>
+      <li>Check the separate 103-row example for 100 accepted orders, one duplicate, one conflict and one invalid record. Run analysis to investigate record #10.</li>
+    </ol>
+  </section>
+</main>
+<footer class="wrap">
+  <b>Shakir Jamal</b>
+  <a href="https://github.com/Shakir-j/data-quality-recovery-platform/blob/main/docs/design.md">Architecture</a>
+  <a href="https://github.com/Shakir-j/data-quality-recovery-platform/blob/main/docs/performance.md">Performance</a>
+  <a href="https://github.com/Shakir-j/data-quality-recovery-platform/actions/workflows/ci.yml">GitHub Actions</a>
+</footer>
+</body>
+</html>

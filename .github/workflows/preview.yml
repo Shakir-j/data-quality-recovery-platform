@@ -1,0 +1,52 @@
+name: Portfolio preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'preview/**'
+      - 'tests/preview.test.mjs'
+      - '.github/workflows/preview.yml'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: portfolio-pages
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify sample calculations and package only public files
+        run: |
+          node --check preview/preview.mjs
+          node --test tests/preview.test.mjs
+          mkdir site
+          cp preview/{index.html,mark.svg,preview.css,preview.mjs,sample.mjs} site/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
