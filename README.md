@@ -1,94 +1,86 @@
-# AI-Powered Data Quality and Recovery Platform
+# Data Quality and Recovery Platform
 
-An order can pass every validation rule and still duplicate a previous order. This application helps an analyst find those differences, investigate unusual values, review suggestions, approve individual or grouped repairs and export a consistent result even after worker interruptions.
+**[Live Demo](https://data-quality-recovery-platform.onrender.com/)** · [Two-minute walkthrough](#two-minute-walkthrough) · [Architecture](#architecture) · [Run locally](#run-locally)
 
-**Run locally or review the [container deployment guide](docs/release.md).** The Windows application and isolated Linux release image have been tested. Public deployment is pending. Use synthetic or public data only.
+[![GitHub Actions](https://github.com/Shakir-j/data-quality-recovery-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Shakir-j/data-quality-recovery-platform/actions/workflows/ci.yml)
 
-[Architecture](#how-it-works) · [Demo](#try-it-locally) · [Performance](docs/performance.md#version-2-phase-4) · [ML evaluation](docs/transfer.md) · [Engineering log](docs/engineering.md)
+Validate CSV and JSON imports, distinguish duplicates from conflicting records, and preview reversible repairs. A PostgreSQL-backed worker resumes interrupted jobs from committed checkpoints.
 
-![Local demonstration workspace with 546 processed records, 339 accepted and 353 passing validation.](docs/phase4-dashboard.jpg)
+> The [free web service](https://render.com/docs/free) may take about a minute to wake after inactivity. If the first request returns 502, wait a minute and refresh. Use synthetic or public data only.
 
-Review template confirmation, [delivery trends](docs/phase4-trends.jpg), record lookup across repair pages and worker diagnostics. See the [mobile view](docs/phase4-mobile.jpg), [review walkthrough](docs/runbook.md#review-the-workspace) and [measured limits](docs/performance.md#version-2-phase-4).
+![Dashboard showing 546 processed records, 339 accepted, 353 passing validation and a breakdown of duplicate, conflicting and invalid records](docs/phase4-dashboard.jpg)
 
-## Technology
+[Delivery trends](docs/phase4-trends.jpg) · [Mobile dashboard](docs/phase4-mobile.jpg) · [Anomaly investigation](docs/analysis.jpg)
 
-| Layer | Implementation |
-|---|---|
-| Interface | React, TypeScript, Vite, Tailwind CSS, SVG |
-| API and processing | Python 3.14, FastAPI, Uvicorn, Pydantic, Polars |
-| Transactions and durable jobs | PostgreSQL 18, SQLAlchemy, Psycopg, Alembic |
-| Statistical and ML analysis | NumPy, scikit-learn, CPU only |
-| Delivery and tests | Docker, Compose, uv, npm, pytest, Vitest, React Testing Library, GitHub Actions |
+## Two-minute walkthrough
 
-## Try it locally
+A repeated order can pass every validation rule. If the amount changed, discarding it as a duplicate could hide a billing error. Try both cases with the built-in sample. No file or account is needed.
 
-For a first installation, follow the [Windows setup](docs/runbook.md#reproduce-in-a-fresh-location) with Python 3.14, uv, Node 24.13+ (24.x), npm 11 and Docker Desktop running Linux containers.
+1. Open **New import → CSV → Load synthetic CSV example**. Choose **Upload & preview**.
+2. Keep the suggested types. Expand **Choose business key columns** and select only `order_id`. Choose **Save & review schema**, then **Confirm & start processing**.
+3. Check the 103 outcomes. **100 accepted, one duplicate, one conflict and one invalid**. The duplicate and conflict both passed validation. Inspect their references to the first accepted order.
+4. Choose **Run analysis**. Compare the unusual amount on record #10 with its typical range. Advisory flags leave accepted rows unchanged.
+5. Under **Records & corrections**, inspect #1. Replace the blank order ID with `D2000`, preview and approve. Revision 2 has **101 accepted**. Download **Accepted CSV**.
 
-For an existing installation, start Docker Desktop and open PowerShell in the repository root. Run the start command and leave that terminal open. When finished, run the stop command in a second PowerShell window in the same directory.
+## Engineering decisions
 
-| Command | Purpose |
-|---|---|
-| `python dev.py start` | Start PostgreSQL 18, apply migrations and launch the API, worker and browser UI |
-| `python dev.py test` | Run PostgreSQL integration tests, frontend tests, strict TypeScript and the production build |
-| `python dev.py stop` | Stop project services and preserve the database volume |
+- **Identity and validation.** Required fields check presence. Business keys also identify matching rows. A hash narrows candidates, then exact typed comparisons distinguish equivalent decimals from changed values. Invalid rows stay in quarantine.
+- **Recovery.** PostgreSQL commits each group of up to 250 outcomes with its checkpoint. Lease and attempt checks prevent an old worker from publishing after another worker takes over.
+- **Human review.** Preview up to 200 [repairs](docs/runbook.md#review-and-reverse-repairs) together, including new collisions. Approval creates a revision. Reversal preserves history and checks dependent records. Exports pin a revision.
+- **Monitoring.** [Versioned rules and delivery comparisons](docs/runbook.md#monitor-recurring-orders) track incoming quality separately from later corrections. Incompatible contracts leave gaps in trend lines.
 
-1. Open [the dashboard](http://127.0.0.1:5173/). Choose **New import**, select CSV or JSON, load the synthetic example and choose **Upload & preview**.
-2. Select only **order_id** under **Choose business key columns**. Save, review and confirm. Expect 100 accepted, one duplicate, one conflict and one invalid row.
-3. Run **Anomaly analysis**. Inspect the amount on #10 and weight on #22. Check the source and units before drawing conclusions.
-4. Under **Records & corrections**, inspect #1. Replace the missing order ID with `D2000`, preview and approve. Revision 2 has 101 accepted rows. Rerun analysis or download **Accepted CSV**.
-
-[More examples](docs/runbook.md#reproduce-the-validation-demo) · [JSON API](docs/runbook.md#programmatic-json-example) · [Worker interruption demo](docs/runbook.md#reproduce-a-worker-interruption)
-
-## Monitor recurring deliveries
-
-Create a named dataset to track separate CSV or JSON imports. Save reviewed rules as versioned templates, check incoming headers and sample values, and compare original quality across deliveries. Corrections appear separately. Monitoring never edits records or changes acceptance.
-
-Try the [five-file orders walkthrough](docs/runbook.md#monitor-recurring-orders) or read the [metric definitions and thresholds](docs/design.md#version-2-monitoring). Export templates and source baselines before the temporary workspace expires. Keep downloaded files private.
-
-## Evaluate repair suggestions
-
-Open **Benchmarks** in the sidebar to compare rule-based repairs, missing-category predictions and alert workloads. On 2,475 masked public labels, Extra Trees offered 1,526 replacements. Six were wrong. [Try the 24-row demonstration](docs/runbook.md#review-a-missing-variety) to inspect the evidence, approve one suggestion and reverse it. Predictions are restricted to that public example. Other imports retain the existing rules.
-
-[Methods, measurements and reproduction](docs/transfer.md) · [Aggregate results](frontend/src/benchmark.json). The sample adapts Köklü and Özkan's [UCI Dry Bean data](https://doi.org/10.24432/C50S4B) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It selects six measurements, renames fields and hides the variety.
-
-## How it works
+## Architecture
 
 ```mermaid
-flowchart LR
-    UI[React and TypeScript] -->|REST| API[FastAPI]
-    API -->|Draft, schema, jobs| DB[(PostgreSQL 18)]
-    DB -->|Claim and replay| W[Python worker]
-    W -->|Outcomes and checkpoints| DB
-    W -->|Accepted revision| ML[Statistical and ML analysis]
-    ML -->|Advisory report| DB
-    DB -->|Revision and findings| API
-    API -->|Preview, approval, export| UI
+flowchart TB
+    subgraph Hosted["Hosted demo"]
+        Browser["React in browser"] -->|HTTPS| API["Render Free · FastAPI and static build"]
+        API -->|Wake after commit| Thread["Worker thread"]
+        API -->|Verified TLS| Neon[("Neon PostgreSQL 18")]
+        Thread -->|Jobs and checkpoints| Neon
+    end
+    subgraph Local["Windows development"]
+        Vite["React via Vite"] -->|API proxy| Dev["FastAPI"]
+        Dev -->|Imports and jobs| DB[("PostgreSQL 18 in Docker")]
+        Worker["Worker process"] -->|Poll and publish| DB
+    end
 ```
 
-- **Intake and validation.** CSV and flat JSON share a worker. Pydantic checks the schema, Polars measures row structure and Python evaluates typed constraints, exact decimals and cross-column rules. Required fields enforce presence. Business keys identify matching entities.
-- **Reconciliation.** Invalid rows are quarantined. A hash narrows candidates, then exact typed comparison distinguishes duplicates from same-key conflicts. Without keys, full rows must match.
-- **Recovery.** PostgreSQL commits outcomes and progress together every 250 records. A lease and attempt number fence stale workers. Retries can repeat computation without duplicating published rows.
-- **Corrections.** A [repair review](docs/runbook.md#review-and-reverse-repairs) explains trusted category, format and equality suggestions. Approve up to 200 records per revision or preview a whole-receipt reversal. Active references remain protected. Exports pin a revision. CSV protects risky formula prefixes while JSON preserves original spelling.
-- **Investigation.** Contextual interquartile ranges compare similar accepted records. Global ranges cover sparse groups. Scikit-learn Isolation Forest adds a multivariate view. Advisory flags never change accepted records.
+Both modes use the same validation, reconciliation and analysis code. The hosted worker scans for unfinished work at startup and waits without querying the database when idle. [Design and recovery guarantees](docs/design.md) · [Deployment guide](docs/release.md)
 
-The web application uses Vite, Tailwind CSS and accessible text alongside visual summaries. SQLAlchemy and Psycopg connect the API and worker to PostgreSQL. Alembic manages schema history. [Design and invariants](docs/design.md) · [Engineering decisions](docs/engineering.md)
+| Layer | Tools |
+|---|---|
+| Interface | React, TypeScript, Vite, Tailwind CSS, SVG |
+| API and ingestion | Python 3.14, FastAPI, Uvicorn, Pydantic, Polars |
+| Persistence | PostgreSQL 18, SQLAlchemy, Psycopg, Alembic |
+| Analysis | NumPy, scikit-learn, contextual and global IQR, Isolation Forest |
+| Build and tests | Docker, Compose, uv, npm, pytest, Vitest, React Testing Library, GitHub Actions |
 
 ## Evidence and limits
 
-| Question | Local evidence |
+| Evidence | Result |
 |---|---|
-| What fits in the app? | Up to 4 MiB, 10,000 rows and 64 fields per import. One 10,000-row mixed workload took a median 2.210 s across three runs with simulated interruption. |
-| Can the pipeline go further? | A single isolated 100,000-row experiment with simulated lease loss took 24.419 s on the local laptop. [Workload, stage timings and scope](docs/performance.md) |
-| How useful are alerts? | Contextual IQR achieved F1 of 0.809 on held-out synthetic order injections and 0.459 on injected UCI bike data. Natural bike observations have no verified error labels. [Evaluation, attribution and review burden](docs/evaluation.md) |
+| [Independent hosted acceptance](docs/engineering.md#independent-hosted-acceptance) | Three synthetic imports, 228 records, 220 accepted, 98.25% passed validation. All three jobs completed without retries. |
+| [Published CI baseline](https://github.com/Shakir-j/data-quality-recovery-platform/actions/runs/51561242960) | 295 tests passed, including 225 backend and 70 frontend tests. Migration, strict TypeScript and production build checks passed. |
+| [Local processing benchmark](docs/performance.md#version-2-phase-4) | 10,000 rows in 2.210 seconds median across three interrupted runs. A separate 100,000-row experiment took 24.419 seconds with a temporary test limit. |
+| [Local container rehearsal](docs/performance.md#hosted-container-rehearsal) | At 0.1 CPU and 512 MiB, an interrupted 10,000-row import resumed and exported all accepted rows. Post-restart app memory peaked at 330.8 MiB including analysis. |
 
-![Contextual analysis of a synthetic order with an unusually high amount, statistical limits and suggested checks](docs/analysis.jpg)
+**Application limits** are 10,000 records, 4 MiB and 64 fields per import. Local timings do not predict hosted latency. The demo can sleep or reach free-tier quotas. Workspace access expires after 24 hours. Stored data requires [operator cleanup](docs/operations.md#retention).
 
-## Deployment and limits
+### What the models measure
 
-The [multi-stage image](Dockerfile) serves the compiled UI and API from one HTTPS origin behind a TLS-terminating host. One supervised queue consumer wakes on commit and resumes pending work after restart. The [operator guide](docs/release.md) covers an explicit migration, verified database TLS, least-privilege credentials, health checks and shutdown. The local development launcher still uses a separate worker process.
+Hosted analysis compares accepted records within a revision. Contextual IQR falls back to global ranges for sparse groups. Isolation Forest highlights unusual combinations. On [held-out controlled injections](docs/evaluation.md), contextual IQR scored F1 of 0.8085 on synthetic orders and 0.4590 on UCI bike data. Natural bike observations lack verified error labels.
 
-In a disposable Linux container limited to 0.1 CPU and 512 MiB, a 10,000-row upload resumed after a restart and exported all accepted rows. Global and contextual IQR and Isolation Forest completed with a measured post-restart peak of 330.8 MiB. This single workload excludes PostgreSQL and browser memory. Concurrent public traffic, cold starts on the provider and wide worst-case inputs remain unverified. Dry Bean repair predictions require the optional local public archive.
+**Benchmarks** shows offline results. In the [local-only Dry Bean repair demo](docs/runbook.md#review-a-missing-variety), Extra Trees offered 1,526 predictions for 2,475 masked labels. Six were wrong and 949 received no prediction. These experiments cannot establish accuracy on arbitrary uploads. [Evaluation and reproduction](docs/transfer.md) · [Aggregate results](frontend/src/benchmark.json)
 
-Temporary workspaces expire after 24 hours. Use public or synthetic data. Cleanup is operator-initiated. The application requires a running worker and persistent database. Continuous streams, fuzzy record linkage and unattended repairs are outside scope. [GitHub Actions](.github/workflows/ci.yml) checks the build and tests. Public hosting remains unverified. See the [operations and zero-cost deployment assessment](docs/operations.md).
+The sample adapts six measurements from Köklü and Özkan’s [UCI Dry Bean dataset](https://doi.org/10.24432/C50S4B) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), renames fields and masks the variety.
+
+## Run locally
+
+Use Windows, Docker Desktop with Linux containers, Python 3.14, uv, Node 24.13+ within 24.x and npm 11. Clone the repository and follow the [one-time setup](docs/runbook.md#reproduce-in-a-fresh-location) to install locked dependencies outside the source tree.
+
+From the repository root, run `python dev.py start` in PowerShell and open [the local dashboard](http://127.0.0.1:5173/). Keep that terminal open. In a second terminal, use `python dev.py test` for the [regression suite](docs/runbook.md#automated-checks) or `python dev.py stop` to stop services while retaining the database volume.
+
+[JSON API](docs/runbook.md#programmatic-json-example) · [Worker interruption demo](docs/runbook.md#reproduce-a-worker-interruption) · [Engineering log](docs/engineering.md) · [CI workflow](.github/workflows/ci.yml)
 
 Inspired by the [C4GT MedPlat ingestion challenge](https://github.com/CodeForGoodTech/C4GT/issues/544).
