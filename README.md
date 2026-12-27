@@ -1,12 +1,14 @@
 # Data Quality and Recovery Platform
 
-**[Live Demo](https://data-quality-recovery-platform.onrender.com/)** · [Two-minute walkthrough](#two-minute-walkthrough) · [Architecture](#architecture) · [Run locally](#run-locally)
+**[Interactive Demo — GitHub Pages](https://shakir-j.github.io/data-quality-recovery-platform/)** · **[Full Application — Render](https://data-quality-recovery-platform.onrender.com/)** · [Architecture](#architecture) · [Documentation](docs/runbook.md)
 
 [![GitHub Actions](https://github.com/Shakir-j/data-quality-recovery-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Shakir-j/data-quality-recovery-platform/actions/workflows/ci.yml)
 
-Validate CSV and JSON imports, distinguish duplicates from conflicting records, and preview reversible repairs. A PostgreSQL-backed worker resumes interrupted jobs from committed checkpoints.
+Explore synthetic orders, simulate a reversible repair and compare offline ML results in the browser, even while the backend sleeps. The full application validates CSV and JSON imports, distinguishes duplicates from conflicts and resumes interrupted jobs from PostgreSQL checkpoints.
 
-> The [free web service](https://render.com/docs/free) may take about a minute to wake after inactivity. If the first request returns 502, wait a minute and refresh. Use synthetic or public data only.
+> The [free Render service](https://render.com/docs/free) may take about a minute to wake after inactivity. If the first request returns 502, wait a minute and refresh. Use synthetic or public data only.
+
+[Two-minute walkthrough](#two-minute-walkthrough) · [Run locally](#run-locally)
 
 ![Dashboard showing 546 processed records, 339 accepted, 353 passing validation and a breakdown of duplicate, conflicting and invalid records](docs/phase4-dashboard.jpg)
 

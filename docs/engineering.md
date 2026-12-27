@@ -23,6 +23,14 @@ All 12 original milestones and five Version 2 phases are complete. The [live dem
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
 
+## Interactive portfolio preview
+
+The [GitHub Pages preview](https://shakir-j.github.io/data-quality-recovery-platform/) works while the full application sleeps. Five static files use relative paths and fragment links. The [Pages workflow](../.github/workflows/preview.yml) tests and packages an explicit file list. Only the deployment job can publish. See [GitHub's custom workflow guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+
+The 24 synthetic orders illustrate how 22 can pass validation while only 18 are accepted. Preview and apply the unique case match on A4 to reach 23 passing and 19 accepted, then reverse it. Reloading clears changes. The incoming delivery history and held-out experiments stay fixed. No uploads, server calls or model inference occur in the preview.
+
+Run `node --test tests/preview.test.mjs` from the repository root to check the sample against the CSV fixtures and published results. Local and public Chrome checks with backend access blocked covered widths from 320 to 1440 pixels, filters, delivery selection, keyboard approval, cancellation, reversal, reset, benchmark selection and a direct link reload. The five published files matched the local 32,505 bytes. Transfer size varies with compression and caching.
+
 ## Independent hosted acceptance
 
 **27 December 2026 · Independent browser test supplied by the project owner.** Three synthetic imports ran on the public deployment. The first two requests returned HTTP 502. The service recovered and the browser review then found a healthy API, database and worker. [Incident notes](operations.md#startup-and-gateway-errors) distinguish these gateway responses from processing failures.
