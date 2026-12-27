@@ -17,19 +17,44 @@
 | 11 | Hardening | Access isolation, retention and measured performance |
 | 12 | Release preparation | Reproducible setup, CI preparation, demo rehearsal and documentation |
 
-All 12 development milestones are complete and approved for publication. The local application remains the verified demonstration environment.
+All 12 original milestones and five Version 2 phases are complete. The [live demo](https://data-quality-recovery-platform.onrender.com/) runs on Render Free and Neon PostgreSQL 18. Earlier entries describe the evidence available at each milestone.
 
 ### Version-control checkpoints
 
 After testing and approval, group completed changes into coherent local commits within the authorized scope. Verify the repository boundary, local author and committer, and required account checks before committing. Review the staged files and diff for sensitive data and generated artifacts. Verify the resulting history and working tree. Remote operations and deployment require separate approval.
 
+## Independent hosted acceptance
+
+**27 December 2026 · Independent browser test supplied by the project owner.** Three synthetic imports ran on the public deployment. The first two requests returned HTTP 502. The service recovered and the browser review then found a healthy API, database and worker. [Incident notes](operations.md#startup-and-gateway-errors) distinguish these gateway responses from processing failures.
+
+| Outcome | Records |
+|---|---:|
+| Accepted | 220 |
+| Duplicate | 2 |
+| Conflict | 2 |
+| Invalid | 4 |
+| **Total** | **228** |
+
+Acceptance was **96.49%** (220/228). Validation pass rate was **98.25%** (224/228) because duplicates and conflicts passed validation. Three jobs completed with zero failed jobs and zero retries.
+
+- Imported CSV and JSON, created and reused a versioned template, and checked validation and business-key reconciliation.
+- Approved and reversed grouped repairs. Revision history persisted after refresh. The historical acceptance trend recovered from 92.31% to 100%.
+- Ran contextual IQR and Isolation Forest, detected the deliberately unusual amount of 98,765 and switched benchmark datasets. This custom test value differs from the built-in sample.
+- Verified all 62 expected records in the accepted CSV with zero missing or unexpected records. The reconciliation JSON export contained 103 records. These checks concern individual exports, separate from the combined workspace totals.
+
+These results establish functional coverage for the supplied cases. They do not establish production throughput, security certification or accuracy on naturally occurring errors.
+
+### Published verification
+
+The [published baseline](https://github.com/Shakir-j/data-quality-recovery-platform/commit/a565de02bbc98d6f3c6372eeb91073ff1094784a) passed [295 automated tests](https://github.com/Shakir-j/data-quality-recovery-platform/actions/runs/51561242960), comprising 225 backend and 70 frontend tests. The hosted browser results above are independent of CI and [local benchmarks](performance.md). Deployment used the [explicit container CA bundle](release.md#render-configuration) with full TLS verification.
+
 ## Version 2 · Phase 5 · Release candidate
 
-**Local verification.** 225 backend and PostgreSQL tests plus 70 frontend tests passed. Strict TypeScript, Vite build, offline dependency checks and all 40 mirrored frontend inputs passed. Alembic remained at `0009_repairs` without drift. Read-only checksums matched across 12 historical tables, including 51 imports, 15,674 record versions and 23 receipts. The Windows UI, API, database and local worker were healthy after restart. Publication and hosted acceptance remain pending.
+**Local verification.** 225 backend and PostgreSQL tests plus 70 frontend tests passed. Strict TypeScript, Vite build, offline dependency checks and all 40 mirrored frontend inputs passed. Alembic remained at `0009_repairs` without drift. Read-only checksums matched across 12 historical tables, including 51 imports, 15,674 record versions and 23 receipts. The Windows UI, API, database and local worker were healthy after restart. At this pre-publication checkpoint, the hosted review had yet to take place.
 
 - Worker diagnostics previously treated a long fit as failed after 20 seconds. Claimed analysis now has a bounded busy state through the 90-second lease window. A dead thread or lost local session cannot keep reporting healthy. Tests cover busy, expired, stopped and unavailable states.
 - Constant cloud polling would keep a metered database awake. The hosted worker scans on startup, drains due work and waits for an in-process event while idle. Commit hooks wake it even if the HTTP response is lost. Rollback leaves it asleep. Outstanding leases and delayed retries keep a bounded rescan active. This relies on a single web process.
-- Verified TLS hostname rejection, a restricted runtime role and startup against an existing database. A premature HTTP probe failed before socket binding. Wait for health before testing. The [rehearsal](performance.md#hosted-container-rehearsal) includes an interrupted import and optional analysis. No provider traffic or hosted uptime has been tested.
+- Verified TLS hostname rejection, a restricted runtime role and startup against an existing database. A premature HTTP probe failed before socket binding. Wait for health before testing. The [rehearsal](performance.md#hosted-container-rehearsal) includes an interrupted import and optional analysis. That rehearsal used no provider traffic and measured no hosted uptime.
 - Reconciled the Phase 3 CSS discrepancy against the actual published Linux job. Preserve build environment and measurement scope when comparing sizes.
 
 ## Version 2 · Phase 4 · Workspace review

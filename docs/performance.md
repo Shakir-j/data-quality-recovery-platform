@@ -106,4 +106,10 @@ One local Linux app container, 0.1 CPU, 512 MiB RAM, no swap, no public network.
 - Global IQR, contextual IQR and Isolation Forest on that revision completed in 31.0 seconds of client wait. Post-restart cgroup memory peak was 346,841,088 bytes (330.8 MiB), zero OOM kills. The previous container instance had a separate counter. Both web role connections remained idle for at least 161 seconds after the workload.
 - The final image, after moving wakeup to transaction commit, reused the disposable database. Verified static assets, liveness, readiness, cookie attributes, a new 133-row import, 120 approved and reversed repairs, accepted CSV counts 1 / 121 / 1 for R1–R3, an insufficient-data analysis and foreign workspace denial. The first probe preceded socket binding. Wait for the readiness result before starting acceptance.
 
-These observations support a small single-instance demo. Production provider latency, managed cold start, external HTTPS termination, simultaneous users, 64-field worst cases and hosted storage growth still require verification. The [release guide](release.md) describes deployment controls.
+These measurements describe a local rehearsal. The [independent hosted review](engineering.md#independent-hosted-acceptance) subsequently exercised the public HTTPS application. It did not measure sustained concurrency, cold-start distributions, worst-case 64-field workloads or hosted storage growth. See the [deployment guide](release.md).
+
+## Startup import check
+
+During closeout, one offline import check used the existing Linux release image with 0.1 CPU, 512 MiB, no swap, a read-only filesystem and no network. From inside the Python process, importing the release module took 18.99 seconds. Importing through the API and worker modules took **34.50 seconds cumulative**, with 114.7 MiB peak process RSS. Polars was loaded. NumPy, scikit-learn and the detection module were still unloaded. The image user could load CA certificates from `/etc/ssl/certs/ca-certificates.crt`.
+
+This diagnostic excluded database access, TLS negotiation, server binding, traffic and model fitting. It measured module imports once, not an end-to-end cold start. It cannot establish why the hosted gateway returned 502. See [startup diagnostics](operations.md#startup-and-gateway-errors).
