@@ -38,7 +38,7 @@ function pause(ms, signal) {
   })
 }
 
-export async function launch(signal, report, navigate, started = Date.now()) {
+export async function checkAvailability(signal, report, onReady, started = Date.now()) {
   const remaining = () => started + budget - Date.now()
   const active = () => !signal.aborted && remaining() > 0
   let delay = 2000
@@ -47,8 +47,7 @@ export async function launch(signal, report, navigate, started = Date.now()) {
     if (await probe('live', signal, remaining()) && active()) {
       report('Checking database access…')
       if (await probe('ready', signal, remaining()) && active()) {
-        report('Checks passed. Opening the dashboard…')
-        navigate(application)
+        onReady(application)
         return
       }
     }
@@ -60,30 +59,62 @@ export async function launch(signal, report, navigate, started = Date.now()) {
     await pause(wait, signal)
     delay = Math.min(10_000, delay * 2)
   }
-  if (!signal.aborted) report('We couldn’t confirm availability within two minutes. Retry or continue with the demo.')
+  if (!signal.aborted) report('We couldn’t confirm availability in two minutes. Retry when convenient. The demo still works.')
 }
 
-function setup() {
-  const control = document.querySelector('#control')
-  const status = document.querySelector('#status')
-  const elapsed = document.querySelector('#elapsed')
-  const progress = document.querySelector('progress')
+// This section is independent of the demo, including its filters, navigation and repairs.
+export function setupAvailability(section, page) {
+  const control = section.querySelector('#control')
+  const status = section.querySelector('#status')
+  const timer = section.querySelector('#timer')
+  const elapsed = section.querySelector('#elapsed')
+  const progress = section.querySelector('progress')
+  const open = section.querySelector('#open-app')
   let current
-  const report = message => { status.textContent = message }
+  let expires = 0
+  let expiryTimer
+
+  function report(message) {
+    status.textContent = message
+  }
+
+  function hideLink() {
+    clearTimeout(expiryTimer)
+    expires = 0
+    if (section.ownerDocument.activeElement === open) control.focus({ preventScroll: true })
+    open.hidden = true
+    open.removeAttribute('href')
+  }
+
+  function expire() {
+    hideLink()
+    report('The last check has expired. Check again to open the live app.')
+    control.textContent = 'Check availability'
+  }
+
+  function offer(url) {
+    open.href = url
+    open.hidden = false
+    expires = Date.now() + 60_000
+    expiryTimer = setTimeout(expire, 60_000)
+    report('Service and database ready. The link opens a new tab and is available for one minute.')
+  }
 
   function cancel() {
     if (!current) return
     current.abort()
     current = null
-    report('Checks cancelled. No further requests will be sent.')
-    control.textContent = 'Retry'
+    timer.hidden = true
+    report('Check cancelled. You can keep using the demo.')
+    control.textContent = 'Check availability'
   }
 
   async function start() {
-    if (current) return
+    hideLink()
     const attempt = new AbortController()
     current = attempt
-    control.textContent = 'Cancel'
+    control.textContent = 'Cancel check'
+    timer.hidden = false
     const started = Date.now()
     function tick() {
       progress.value = Math.min(120, Math.floor((Date.now() - started) / 1000))
@@ -92,26 +123,33 @@ function setup() {
     tick()
     const clock = setInterval(tick, 1000)
     try {
-      await launch(attempt.signal, report, url => location.replace(url), started)
+      await checkAvailability(attempt.signal, report, offer, started)
     } finally {
       clearInterval(clock)
       if (current === attempt) {
-        tick()
+        timer.hidden = true
         current = null
-        control.textContent = 'Retry'
+        control.textContent = open.hidden ? 'Retry' : 'Check again'
       }
     }
   }
 
+  // Browser timers may pause while the visitor is in another tab.
+  open.onclick = event => {
+    if (Date.now() >= expires) {
+      event.preventDefault()
+      expire()
+    }
+  }
+  section.ownerDocument.addEventListener('visibilitychange', () => {
+    if (expires && Date.now() >= expires) expire()
+  })
+  page.addEventListener('pagehide', () => {
+    cancel()
+    if (expires) expire()
+  })
   control.hidden = false
   control.onclick = () => current ? cancel() : start()
-  document.querySelectorAll('a').forEach(link => link.addEventListener('click', cancel))
-  addEventListener('pagehide', cancel)
-  // Loading the dashboard preview, prefetching or opening the bare URL must not start checks.
-  if (location.hash === '#start') {
-    if (document.prerendering) document.addEventListener('prerenderingchange', start, { once:true })
-    else start()
-  }
 }
 
-if (typeof document !== 'undefined') setup()
+if (typeof document !== 'undefined') setupAvailability(document.querySelector('#guide'), window)

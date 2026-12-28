@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { snapshot, filterRows, deliveries, scores } from '../preview/sample.mjs'
-import { launch } from '../preview/launch.mjs'
+import { checkAvailability, setupAvailability } from '../preview/launch.mjs'
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
 
@@ -66,30 +66,102 @@ test('displayed experiments match the published held-out results', () => {
 const root = 'https://data-quality-recovery-platform.onrender.com/'
 const health = root + 'api/v1/health/'
 
-test('only the user-triggered launcher can contact the health URLs', () => {
+test('repair is primary and only the two health URLs are allowed for connections', () => {
   const index = read('preview/index.html')
-  assert.match(index, /href="\.\/launch\.html#start" target="_blank" rel="noopener noreferrer"/)
-  assert.ok(!index.includes('onrender.com'))
-  const launcher = read('preview/launch.html')
-  assert.equal(launcher.match(/connect-src ([^;]+)/)[1], health + 'live ' + health + 'ready')
-  assert.deepEqual([...launcher.matchAll(/(?:src|href)="([^"]+)"/g)].map(m => m[1]).filter(s => !s.startsWith('./')), [])
+  assert.match(index, /class="button primary" href="#repair".*Try a repair/)
+  assert.match(index, /id="open-app" target="_blank" rel="noopener noreferrer" hidden/)
+  assert.equal(index.match(/connect-src ([^;]+)/)[1], health + 'live ' + health + 'ready')
+  assert.doesNotMatch(index, /(?:href|src)="[^"]*onrender\.com/)
+  assert.doesNotMatch(read('preview/launch.mjs'), /location\s*[.=]|window\.open\(/)
+})
+
+test('legacy launcher takes visitors only to the optional demo section', () => {
+  const legacy = read('preview/launch.html')
+  assert.match(legacy, /content="0; url=\.\/#guide"/)
+  assert.match(legacy, /href="\.\/#guide"/)
+  assert.doesNotMatch(legacy, /onrender\.com|<script/)
+  assert.match(read('preview/index.html'), /id="guide"/)
 })
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
+
+function availabilityPanel(t, reply) {
+  t.mock.timers.enable({ apis:['Date','setTimeout','setInterval'], now:1000 })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push(url)
+    return reply(url, options.signal)
+  })
+  const control = {hidden:true}
+  const link = {hidden:true, removeAttribute(name) { delete this[name] }}
+  const status = {}, timer = {}
+  const elements = {'#control':control, '#open-app':link, '#timer':timer, '#status':status,
+    '#elapsed':{}, progress:{}}
+  const page = new EventTarget()
+  setupAvailability({ownerDocument:new EventTarget(), querySelector:key => elements[key]}, page)
+  return {control, link, timer, status, requests, page}
+}
+
+test('availability is opt-in and success only offers a temporary link', async t => {
+  const {control, link, timer, requests} = availabilityPanel(t, url => Response.json({status:url.split('/').at(-1)}))
+  assert.deepEqual(requests, [])
+  assert.equal(link.href, undefined)
+  await control.onclick()
+  assert.deepEqual(requests, [health+'live',health+'ready'])
+  assert.equal(link.hidden, false)
+  assert.equal(link.href, root)
+  assert.equal(timer.hidden, true)
+  t.mock.timers.tick(60_000)
+  assert.equal(link.hidden, true)
+  assert.equal(link.href, undefined)
+  assert.equal(requests.length, 2)
+})
+
+test('rechecking hides the link immediately and cancellation blocks late responses', async t => {
+  let release
+  const {control, link, timer, page} = availabilityPanel(t, url =>
+    release === null ? new Promise(resolve => { release = resolve }) : Response.json({status:url.split('/').at(-1)}))
+  await control.onclick()
+  assert.equal(link.href, root)
+  release = null
+  const rechecking = control.onclick()
+  assert.equal(link.hidden, true)
+  assert.equal(timer.hidden, false)
+  control.onclick()
+  assert.equal(timer.hidden, true)
+  release(Response.json({status:'live'}))
+  await rechecking
+  assert.equal(link.href, undefined)
+  await control.onclick()
+  assert.equal(link.href, root)
+  page.dispatchEvent(new Event('pagehide'))
+  assert.equal(link.href, undefined)
+})
+
+test('a suspended tab cannot open an expired link', async t => {
+  const {control, link} = availabilityPanel(t, url => Response.json({status:url.split('/').at(-1)}))
+  await control.onclick()
+  t.mock.timers.setTime(62_000)
+  const click = new Event('click', {cancelable:true})
+  link.onclick(click)
+  assert.ok(click.defaultPrevented)
+  assert.equal(link.href, undefined)
+})
+
 function simulate(t, reply) {
   t.mock.timers.enable({ apis:['Date','setTimeout'], now:1000 })
   const stop = new AbortController()
-  const requests = [], redirects = [], messages = []
+  const requests = [], offers = [], messages = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const path = url.slice(health.length)
     requests.push({url, options})
     return reply(path, requests.length, options.signal)
   })
-  const done = launch(stop.signal, message => messages.push(message), url => redirects.push(url))
-  return {done, stop, requests, redirects, messages}
+  const done = checkAvailability(stop.signal, message => messages.push(message), url => offers.push(url))
+  return {done, stop, requests, offers, messages}
 }
 
-test('502, HTML, malformed JSON, opaque, incorrect payloads and 503 cannot unlock navigation', async t => {
+test('502, HTML, malformed JSON, opaque, incorrect payloads and 503 cannot reveal the link', async t => {
   const failures = [
     new Response('bad gateway', {status:502}),
     new Response('<html>Waking up</html>', {headers:{'Content-Type':'text/html'}}),
@@ -104,11 +176,11 @@ test('502, HTML, malformed JSON, opaque, incorrect payloads and 503 cannot unloc
   const run = simulate(t, status => failures.shift() ?? Response.json({status}))
   for (const delay of [2,4,8,10,10,10,10,10,10]) {
     await flush()
-    assert.deepEqual(run.redirects, [])
+    assert.deepEqual(run.offers, [])
     t.mock.timers.tick(delay * 1000)
   }
   await run.done
-  assert.deepEqual(run.redirects, [root])
+  assert.deepEqual(run.offers, [root])
   assert.deepEqual(run.requests.map(r => r.url), [...Array(7).fill(health+'live'),
     ...Array(3).fill([health+'live', health+'ready']).flat()])
   for (const {options} of run.requests) {
@@ -130,10 +202,10 @@ test('individual timeout includes a stalled body and permits a fresh pair of che
   t.mock.timers.tick(12000)
   await flush()
   assert.equal(run.requests[1].options.signal.aborted, true)
-  assert.deepEqual(run.redirects, [])
+  assert.deepEqual(run.offers, [])
   t.mock.timers.tick(2000)
   await run.done
-  assert.deepEqual(run.redirects, [root])
+  assert.deepEqual(run.offers, [root])
   assert.equal(run.requests.length, 4)
 })
 
@@ -146,7 +218,7 @@ test('unavailable backend stops at 120 seconds with bounded progressive backoff'
   await run.done
   assert.equal(run.requests.length, 15)
   assert.match(run.messages.at(-1), /Retry/)
-  assert.deepEqual(run.redirects, [])
+  assert.deepEqual(run.offers, [])
 })
 
 test('cancelling backoff clears future work', async t => {
@@ -156,10 +228,10 @@ test('cancelling backoff clears future work', async t => {
   await run.done
   t.mock.timers.tick(120000)
   assert.equal(run.requests.length, 1)
-  assert.deepEqual(run.redirects, [])
+  assert.deepEqual(run.offers, [])
 })
 
-test('cancelled checks cannot redirect even if a late success arrives', async t => {
+test('cancelled checks cannot reveal the link even if a late success arrives', async t => {
   let release
   const run = simulate(t, status => status === 'live' ? Response.json({status}) :
     new Promise(resolve => { release = () => resolve(Response.json({status})) }))
@@ -168,10 +240,10 @@ test('cancelled checks cannot redirect even if a late success arrives', async t 
   assert.equal(run.requests[1].options.signal.aborted, true)
   release()
   await run.done
-  assert.deepEqual(run.redirects, [])
+  assert.deepEqual(run.offers, [])
 })
 
-test('a suspended tab cannot navigate on stale readiness after the deadline', async t => {
+test('a suspended tab cannot offer the link on stale readiness after the deadline', async t => {
   let resume
   const run = simulate(t, status => status === 'live' ? Response.json({status}) :
     new Promise(resolve => { resume = () => resolve(Response.json({status})) }))
@@ -179,6 +251,6 @@ test('a suspended tab cannot navigate on stale readiness after the deadline', as
   t.mock.timers.setTime(125000)
   resume()
   await run.done
-  assert.deepEqual(run.redirects, [])
+  assert.deepEqual(run.offers, [])
   assert.match(run.messages.at(-1), /Retry/)
 })

@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Explore synthetic orders, trace a quality drop and test a reversible repair in Shakir Jamal’s interactive data quality dashboard.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src https://data-quality-recovery-platform.onrender.com/api/v1/health/live https://data-quality-recovery-platform.onrender.com/api/v1/health/ready; base-uri 'none'; form-action 'none'">
   <title>Data Quality and Recovery Platform · Interactive preview</title>
   <link rel="icon" href="./mark.svg">
   <link rel="stylesheet" href="./preview.css">
   <script type="module" src="./preview.mjs"></script>
+  <script type="module" src="./launch.mjs"></script>
 </head>
 <body>
 <a class="skip" href="#overview">Skip to dashboard</a>
@@ -16,7 +17,7 @@
   <div class="wrap bar">
     <a class="brand" href="#overview"><img src="./mark.svg" width="37" height="37" alt="">Data Quality and Recovery Platform</a>
     <a class="button source" href="https://github.com/Shakir-j/data-quality-recovery-platform" target="_blank" rel="noopener noreferrer"><i data-icon="code"></i>View Source Code</a>
-    <a class="button launch" href="./launch.html#start" target="_blank" rel="noopener noreferrer">Launch Live Application<i data-icon="external"></i></a>
+    <a class="button primary" href="#repair"><i data-icon="tool"></i>Try a repair</a>
   </div>
 </header>
 <nav aria-label="Dashboard sections">
@@ -25,11 +26,11 @@
     <a href="#repair"><i data-icon="tool"></i>Repair</a>
     <a href="#records"><i data-icon="list"></i>Records</a>
     <a href="#evidence"><i data-icon="chart"></i>ML evidence</a>
-    <a href="#guide"><i data-icon="book"></i>Live app guide<span>· Allow about 1 min to wake</span></a>
+    <a href="#guide"><i data-icon="external"></i>Live app</a>
   </div>
 </nav>
 <main class="wrap">
-  <noscript>Enable JavaScript to explore this local simulation, or open the full application above.</noscript>
+  <noscript>Enable JavaScript to explore the demo and check live availability.</noscript>
   <section id="overview" aria-labelledby="title">
     <div class="heading">
       <h1 id="title">Order quality overview</h1>
@@ -37,7 +38,6 @@
       <button id="reset" class="quiet"><i data-icon="reset"></i>Reset demo</button>
     </div>
     <p>Catch invalid orders, distinguish duplicates from conflicts and preview reversible repairs.</p>
-    <a class="mobile-guide" href="#guide">Live app guide · Allow about 1 min to wake ↘</a>
     <div id="metrics" class="panel"></div>
     <div class="charts">
       <section class="panel">
@@ -66,7 +66,7 @@
     </div>
   </section>
 
-  <section class="panel repair" id="repair" aria-labelledby="repairTitle">
+  <section class="panel repair" id="repair" tabindex="-1" aria-labelledby="repairTitle">
     <span class="icon"><i data-icon="tool"></i></span>
     <div>
       <h2 id="repairTitle">Suggested repair</h2>
@@ -122,15 +122,30 @@
       </div>
     </div>
   </section>
-  <section class="panel" id="guide">
-    <h2>Try the full application</h2>
-    <p>This preview runs in your browser and resets on reload. The full application processes real CSV and JSON imports. Free hosting may take about a minute to wake. Use public or synthetic data only.</p>
-    <ol>
-      <li>Choose <b>Launch Live Application</b>. A new tab checks the service for up to two minutes and opens the dashboard automatically when ready. You can keep exploring this preview.</li>
+  <section class="panel" id="guide" aria-labelledby="live-title">
+    <div class="heading"><h2 id="live-title">Full application</h2><span class="tag">Optional</span></div>
+    <p>Process CSV or JSON files in the hosted workspace. Use only public or synthetic data. The service can take about a minute to wake.</p>
+    <div class="availability">
+      <div>
+        <div id="status" role="status" aria-atomic="true">Check in the background while you explore the demo.</div>
+        <div id="timer" hidden>
+          <progress aria-label="Time spent checking availability" max="120" value="0"></progress>
+          <span class="muted" id="elapsed"></span>
+        </div>
+      </div>
+      <div class="controls">
+        <button type="button" id="control" hidden>Check availability</button>
+        <a class="button" id="open-app" target="_blank" rel="noopener noreferrer" hidden>Open live app<i data-icon="external"></i></a>
+      </div>
+    </div>
+    <details>
+      <summary>Try the hosted CSV example</summary>
+      <ol>
       <li>Select <b>New import → CSV → Load synthetic CSV example → Upload &amp; preview</b>.</li>
       <li>Keep the suggested types and choose only <code>order_id</code> as the business key. Save, review and confirm processing.</li>
       <li>Check the separate 103-row example for 100 accepted orders, one duplicate, one conflict and one invalid record. Run analysis to investigate record #10.</li>
-    </ol>
+      </ol>
+    </details>
   </section>
 </main>
 <footer class="wrap">

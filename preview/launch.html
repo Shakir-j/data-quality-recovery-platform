@@ -3,36 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://data-quality-recovery-platform.onrender.com/api/v1/health/live https://data-quality-recovery-platform.onrender.com/api/v1/health/ready; base-uri 'none'; form-action 'none'">
-  <title>Launch live application · Data Quality and Recovery Platform</title>
-  <link rel="icon" href="./mark.svg">
-  <link rel="stylesheet" href="./preview.css">
-  <script type="module" src="./launch.mjs"></script>
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="refresh" content="0; url=./#guide">
+  <title>Full application · Interactive demo</title>
 </head>
-<body class="launcher">
-<header>
-  <div class="wrap bar">
-    <a class="brand" href="./"><img src="./mark.svg" width="37" height="37" alt="">Data Quality and Recovery Platform</a>
-  </div>
-</header>
-<main class="wrap">
-  <section class="panel" aria-labelledby="title">
-    <span class="tag">Live application · Render</span>
-    <h1 id="title">Open the dashboard</h1>
-    <p>Free hosting can take about a minute to wake. This tab will open the application once the service and database respond.</p>
-    <div class="checks">
-      <div role="status" aria-atomic="true" id="status">Ready to check the service.</div>
-      <progress aria-label="Time spent checking the service" max="120" value="0"></progress>
-      <div class="muted" id="elapsed">Up to 2 minutes</div>
-    </div>
-    <noscript>Enable JavaScript to check availability or return to the demo.</noscript>
-    <div class="actions">
-      <button class="button" type="button" id="control" hidden>Start checks</button>
-      <a href="./">Return to demo</a>
-    </div>
-  </section>
-</main>
+<body>
+  <a href="./#guide">Go to the optional full application section</a>
 </body>
 </html>
