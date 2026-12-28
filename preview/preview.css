@@ -231,6 +231,16 @@ footer b { margin-right:auto }
   .results strong { font-size:22px }
   .tag { font-size:11px }
 }
+.launcher .bar { display:flex; min-height:66px }
+.launcher main { width:min(92%,540px); padding-top:clamp(28px,11vh,110px) }
+.launcher .panel { padding:clamp(20px,5vw,35px) }
+.launcher h1 { margin:16px 0 10px; font-size:26px }
+.checks { margin:24px 0; padding:16px; background:var(--soft); border-radius:8px }
+#status { font-weight:600 }
+.launcher progress { display:block; width:100%; accent-color:var(--teal); margin:12px 0 6px; height:12px }
+.launcher .actions { justify-content:space-between; gap:16px }
+.launcher .actions a { padding-block:10px }
+.launcher [hidden] { display:none }
 @media (prefers-reduced-motion:reduce) {
   * { scroll-behavior:auto }
 }

@@ -30,9 +30,10 @@ jobs:
       - name: Verify sample calculations and package only public files
         run: |
           node --check preview/preview.mjs
+          node --check preview/launch.mjs
           node --test tests/preview.test.mjs
           mkdir site
-          cp preview/{index.html,mark.svg,preview.css,preview.mjs,sample.mjs} site/
+          cp preview/{index.html,launch.html,launch.mjs,mark.svg,preview.css,preview.mjs,sample.mjs} site/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
