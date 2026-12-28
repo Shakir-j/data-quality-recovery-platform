@@ -25,19 +25,23 @@ After testing and approval, group completed changes into coherent local commits 
 
 ## Interactive portfolio preview
 
-The [GitHub Pages preview](https://shakir-j.github.io/data-quality-recovery-platform/) works while the full application sleeps. The [Pages workflow](../.github/workflows/preview.yml) tests and packages seven static files, including a separate launcher. Only the deployment job can publish. See [GitHub's custom workflow guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+The [GitHub Pages preview](https://shakir-j.github.io/data-quality-recovery-platform/) works while the full application sleeps. The [Pages workflow](../.github/workflows/preview.yml) tests and packages seven static files including a fallback for legacy launcher links. Only the deployment job can publish. See [GitHub's custom workflow guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
 
 The 24 synthetic orders illustrate how 22 can pass validation while only 18 are accepted. Preview and apply the unique case match on A4 to reach 23 passing and 19 accepted, then reverse it. Reloading clears changes. The incoming delivery history and held-out experiments stay fixed. No uploads, server calls or model inference occur in the preview.
 
 Run `node --test tests/preview.test.mjs` from the repository root to check the sample, published results and launcher. The original five-file preview measured 32,505 bytes. Local and public Chrome checks on that version with backend access blocked covered widths from 320 to 1440 pixels, filters, delivery selection, keyboard approval, cancellation, reversal, reset, benchmark selection and a direct link reload.
 
-### Launching a sleeping service
+### Optional access to a sleeping service
 
-An independent visitor saw HTTP 502, then working health checks. The failed document stayed on screen until a refresh about 61 seconds after launch. The React bundle cannot retry when the gateway never delivered it. The [launcher](../preview/launch.mjs) keeps control on Pages until two fresh public checks succeed. It cannot guarantee the next request will succeed.
+An independent visitor saw HTTP 502, then working health checks. The failed document stayed on screen until a refresh about 61 seconds after launch. The React bundle cannot retry when the gateway never delivered it. The original launcher redirected after two checks. That still made the first interaction depend on hosting.
+
+**Try a repair** now goes directly to order A4. The optional [availability check](../preview/launch.mjs) runs only on request, separately from repair state. Two successful checks reveal a one-minute link. Opening it requires a click. Expiry prevents stale offers without polling. A successful check cannot guarantee the next request will succeed.
+
+All 15 preview tests passed locally. In a loopback browser simulation, the repair could be applied and reversed during network failures, gateway errors and HTML wake responses. Recovery preserved the selected section and repaired data. The link opened a separate test tab only on request. Rechecking hid it immediately. Cancellation, legacy links and layouts from 320 to 1366 pixels were checked without production traffic.
 
 Alembic now loads only for the migration command. NumPy and scikit-learn already load on demand. Polars stays in worker initialization to avoid charging the first import job for library loading under its lease. One offline Linux image run per version at 0.1 CPU and 512 MiB took 27.89 s before and 24.00 s after the change to import through the worker. These observations exclude TLS, database queries, traffic and service wake time. They do not establish a hosted speedup or explain the gateway failure.
 
-Local verification covered 12 hosted/session tests, 11 preview tests, TypeScript, Vite and the Docker image. A disposable TLS PostgreSQL 18 instance rejected startup with an empty schema and passed after migration. A two-origin browser simulation recovered through 502, HTML and 503 responses before redirecting. Desktop and mobile checks covered progress, cancellation, retry and return. [Cold-start acceptance](operations.md#launcher-rollout-and-cold-start-acceptance) requires a separate deployed test.
+Earlier backend verification covered 12 hosted/session tests, TypeScript, Vite and the Docker image. A disposable TLS PostgreSQL 18 instance rejected startup with an empty schema and passed after migration. [Cold-start acceptance](operations.md#launcher-rollout-and-cold-start-acceptance) requires a separate deployed test.
 
 ## Independent hosted acceptance
 

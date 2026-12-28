@@ -1,14 +1,14 @@
 # Data Quality and Recovery Platform
 
-**[Interactive Demo — GitHub Pages](https://shakir-j.github.io/data-quality-recovery-platform/)** · **[Full Application — Render](https://data-quality-recovery-platform.onrender.com/)** · [Architecture](#architecture) · [Documentation](docs/runbook.md)
+**[Interactive demo](https://shakir-j.github.io/data-quality-recovery-platform/)** · **[Try a repair](https://shakir-j.github.io/data-quality-recovery-platform/#repair)** · [Architecture](#architecture) · [Documentation](docs/runbook.md)
 
 [![GitHub Actions](https://github.com/Shakir-j/data-quality-recovery-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Shakir-j/data-quality-recovery-platform/actions/workflows/ci.yml)
 
-Explore synthetic orders, simulate a reversible repair and compare offline ML results in the browser, even while the backend sleeps. The full application validates CSV and JSON imports, distinguishes duplicates from conflicts and resumes interrupted jobs from PostgreSQL checkpoints.
+An order feed can arrive twice, contain a changed invoice amount or fail halfway through an import. Treating every repeated ID as a duplicate can hide a billing error. This platform validates CSV and JSON, separates identical orders from conflicts and resumes interrupted work from PostgreSQL checkpoints.
 
-> For a first visit, choose **Launch Live Application** in the interactive demo. A separate tab checks availability for up to two minutes while the demo stays usable. The direct Render link skips these checks and can show a gateway error while the [free service](https://render.com/docs/free) wakes. Use synthetic or public data only.
+**Try a repair in your browser.** Preview the city correction for order A4, then apply it. Accepted orders rise from 18 to 19 out of 24. Reverse the repair to restore the original counts. The synthetic demo needs no account, upload or running backend.
 
-[Two-minute walkthrough](#two-minute-walkthrough) · [Run locally](#run-locally)
+[Optional full application](#two-minute-walkthrough) · [Run locally](#run-locally)
 
 ![Dashboard showing 546 processed records, 339 accepted, 353 passing validation and a breakdown of duplicate, conflicting and invalid records](docs/phase4-dashboard.jpg)
 
@@ -16,7 +16,7 @@ Explore synthetic orders, simulate a reversible repair and compare offline ML re
 
 ## Two-minute walkthrough
 
-A repeated order can pass every validation rule. If the amount changed, discarding it as a duplicate could hide a billing error. Try both cases with the built-in sample. No file or account is needed.
+For real processing, visit the [optional full application section](https://shakir-j.github.io/data-quality-recovery-platform/#guide) and select **Check availability**. Keep exploring the demo while the service wakes. After both checks pass, **Open live app** opens a new tab. Use public or synthetic data only. The hosted example below uses a separate 103-row sample.
 
 1. Open **New import → CSV → Load synthetic CSV example**. Choose **Upload & preview**.
 2. Keep the suggested types. Expand **Choose business key columns** and select only `order_id`. Choose **Save & review schema**, then **Confirm & start processing**.
@@ -63,7 +63,8 @@ Both modes use the same validation, reconciliation and analysis code. The hosted
 | Evidence | Result |
 |---|---|
 | [Independent hosted acceptance](docs/engineering.md#independent-hosted-acceptance) | Three synthetic imports, 228 records, 220 accepted, 98.25% passed validation. All three jobs completed without retries. |
-| [Published CI baseline](https://github.com/Shakir-j/data-quality-recovery-platform/actions/runs/51561242960) | 295 tests passed, including 225 backend and 70 frontend tests. Migration, strict TypeScript and production build checks passed. |
+| [Application CI](https://github.com/Shakir-j/data-quality-recovery-platform/actions/runs/52217826932) | 297 tests passed at `635dcaf` (227 backend and 70 frontend). Migration, strict TypeScript and production build checks passed. |
+| [Interactive demo tests](tests/preview.test.mjs) | 15 tests passed locally with Node.js 24. Run `node --test tests/preview.test.mjs` to verify sample data, repairs, benchmark evidence and optional live access. |
 | [Local processing benchmark](docs/performance.md#version-2-phase-4) | 10,000 rows in 2.210 seconds median across three interrupted runs. A separate 100,000-row experiment took 24.419 seconds with a temporary test limit. |
 | [Local container rehearsal](docs/performance.md#hosted-container-rehearsal) | At 0.1 CPU and 512 MiB, an interrupted 10,000-row import resumed and exported all accepted rows. Post-restart app memory peaked at 330.8 MiB including analysis. |
 
