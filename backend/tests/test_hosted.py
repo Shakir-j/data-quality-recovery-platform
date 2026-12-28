@@ -1,4 +1,5 @@
 """Production safeguards using only the existing disposable PostgreSQL fixtures."""
+from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -11,7 +12,49 @@ from app.database import workspaces
 from test_imports import factory_for
 from test_reconciliation import DEMO, policy
 from test_schema_api import create
-from test_sessions import SESSION, browser, settings, isolated, db
+from test_sessions import LIVE, READY, SESSION, browser, settings, isolated, db
+
+
+def test_only_public_production_health_gets_are_readable_from_pages(settings, db):
+    origin = "https://shakir-j.github.io"
+    web = replace(settings, origin="https://review.invalid", production=True)
+    with browser(web, db) as c:
+        for path, status in [(LIVE, "live"), (READY, "ready")]:
+            result = c.get(path, headers={"Origin": origin})
+            assert result.status_code == 200 and result.json() == {"status": status}
+            assert result.headers["access-control-allow-origin"] == origin
+            assert "Origin" in result.headers["vary"] and result.headers["cache-control"] == "no-store"
+            assert "access-control-allow-credentials" not in result.headers
+            assert "set-cookie" not in result.headers
+            for other in [origin + ".invalid", "null", "http://shakir-j.github.io", web.origin]:
+                assert "access-control-allow-origin" not in c.get(path, headers={"Origin": other}).headers
+            assert "access-control-allow-origin" not in c.options(path, headers={"Origin": origin}).headers
+            assert c.post(path, headers={"Origin": origin}).status_code == 403
+        assert c.post(SESSION, headers={"Origin": origin}).status_code == 403
+        assert "secure" in c.post(SESSION).headers["set-cookie"].lower()
+        assert "access-control-allow-origin" not in c.get(SESSION, headers={"Origin": origin}).headers
+        assert "access-control-allow-origin" not in c.get(LIVE + "/extra", headers={"Origin": origin}).headers
+    with browser(settings, db) as c:
+        assert "access-control-allow-origin" not in c.get(LIVE, headers={"Origin": origin}).headers
+
+
+def test_release_fails_closed_until_schema_is_current(isolated, settings, monkeypatch):
+    from app import release
+    from test_sessions import upgrade
+
+    # Use the existing disposable connection while exercising the actual startup verifier.
+    engine = SimpleNamespace(begin=lambda: nullcontext(isolated), dispose=lambda: None)
+    monkeypatch.setattr(release, "make_engine", lambda _: engine)
+    monkeypatch.setattr(release.Settings, "load", lambda: replace(settings, production=True))
+    monkeypatch.setattr(release.sys, "argv", ["release"])
+    started = []
+    monkeypatch.setattr(release.uvicorn, "run", lambda app, **_: started.append(app))
+    with pytest.raises(SystemExit, match="Startup check failed"):
+        release.main()
+    assert not started
+    upgrade(isolated)
+    release.main()
+    assert started == ["app.main:app"]
 
 
 def test_hosted_database_requires_verified_tls(monkeypatch):

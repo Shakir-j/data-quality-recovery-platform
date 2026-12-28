@@ -25,6 +25,9 @@ from .database import make_engine, ready
 
 log = logging.getLogger("uvicorn.error")
 PREFIX = "/api/v1"
+PREVIEW_ORIGIN = "https://shakir-j.github.io"
+LIVE = PREFIX + "/health/live"
+READY = PREFIX + "/health/ready"
 ERRORS = {
     401: ("SESSION_EXPIRED", "Session expired or invalid. Open a new workspace."),
     403: ("FORBIDDEN", "This request is not allowed."),
@@ -139,6 +142,11 @@ def create_app(settings: Settings, *, test_connection=None):
             else "frame-ancestors 'none'")
         response.headers["X-Request-ID"] = request.state.request_id
         route = request.scope.get("route")
+        # Only the two public GETs can be read from Pages. No credentials or preflight grants.
+        if settings.production and request.method == "GET" and getattr(route, "path", None) in (LIVE, READY):
+            response.headers.add_vary_header("Origin")
+            if request.headers.getlist("origin") == [PREVIEW_ORIGIN]:
+                response.headers["Access-Control-Allow-Origin"] = PREVIEW_ORIGIN
         log.info(json.dumps({"request": request.state.request_id, "method": request.method,
                              "route": getattr(route, "path", "unmatched"), "status": response.status_code}))
         return response
@@ -180,13 +188,13 @@ def create_app(settings: Settings, *, test_connection=None):
         log.warning(json.dumps({"request": request.state.request_id, "error": type(exc).__name__}))
         return failure(request, 503)
 
-    @api.get(PREFIX + "/health/live", tags=["health"])
+    @api.get(LIVE, tags=["health"])
     def live() -> Health:
         if hosted and not api.state.runner.healthy():
             raise HTTPException(503)
         return Health(status="live")
 
-    @api.get(PREFIX + "/health/ready", tags=["health"])
+    @api.get(READY, tags=["health"])
     def readiness(request: Request) -> Health:
         with request.app.state.session() as session:
             if not ready(session):
