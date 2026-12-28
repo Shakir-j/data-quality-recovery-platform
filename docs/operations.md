@@ -51,3 +51,13 @@ The independent browser review observed two initial HTTP 502 responses before re
 ### If it recurs
 
 Allow the normal wake interval, then refresh once. Avoid resubmitting a pending import. If errors persist, record UTC times, route without query parameters, HTTP status and any request ID privately. Compare Render edge events, container startup and port-binding messages, health transitions, restarts and memory pressure with Neon activation and connection errors. Check the configured CA file, direct host and role permissions if the startup verifier fails. Keep verification enabled. Do not schedule keep-alive requests or add blind startup delays.
+
+### Launcher rollout and cold-start acceptance
+
+The demo itself makes no backend requests. **Launch Live Application** opens a separate Pages tab. It checks live then ready, with a 12-second timeout per request including body reads and a two-minute overall deadline. Waits grow from 2 to 4 to 8 seconds, then stay at 10 seconds or shorten near the deadline. Cancellation stops active work. Retry starts a new budget. Only an HTTP 200 JSON object with exactly the expected status passes each check. Blocked cross-origin responses, gateway HTML and redirects fail closed.
+
+1. Publish the backend and hosted tests first. Wait for CI. In the existing Render service use **Manual Deploy → Deploy latest commit** after checking the commit. Keep the Docker command, TLS, credentials, health path and Neon database unchanged. This change needs no migration.
+2. Verify both public health GETs with `Origin: https://shakir-j.github.io`. Expect the matching `Access-Control-Allow-Origin` and no credential permission. Other origins and workspace routes must receive no grant. Browser origins cover the entire Pages host, so only these two public status responses are readable. Compare the startup timing log with Uvicorn's listening message.
+3. Publish the launcher, preview workflow and tests. Confirm the Pages deployment succeeded before publishing the README link guidance. Keep the application CI checks enabled. If rolling back, restore the previous Pages artifact before removing the health header support.
+4. Close active application tabs and allow at least 15 minutes without inbound visitor traffic. Confirm spin-down from Render events or logs where available. Avoid preliminary health checks. If another visit kept it warm, repeat the idle interval.
+5. Start from the public preview, click once and time the journey. Confirm the launcher stays usable, no manual refresh is needed, and the dashboard establishes a workspace. Check Operations for a healthy worker and open New import. Capture elapsed time and any gateway IDs privately. A successful health probe alone does not pass this check.

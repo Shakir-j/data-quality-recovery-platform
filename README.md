@@ -6,7 +6,7 @@
 
 Explore synthetic orders, simulate a reversible repair and compare offline ML results in the browser, even while the backend sleeps. The full application validates CSV and JSON imports, distinguishes duplicates from conflicts and resumes interrupted jobs from PostgreSQL checkpoints.
 
-> The [free Render service](https://render.com/docs/free) may take about a minute to wake after inactivity. If the first request returns 502, wait a minute and refresh. Use synthetic or public data only.
+> For a first visit, choose **Launch Live Application** in the interactive demo. A separate tab checks availability for up to two minutes while the demo stays usable. The direct Render link skips these checks and can show a gateway error while the [free service](https://render.com/docs/free) wakes. Use synthetic or public data only.
 
 [Two-minute walkthrough](#two-minute-walkthrough) · [Run locally](#run-locally)
 
